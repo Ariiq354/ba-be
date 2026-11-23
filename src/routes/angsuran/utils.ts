@@ -1,8 +1,14 @@
 import { and, eq, sql } from 'drizzle-orm'
+import { alias } from 'drizzle-orm/pg-core'
 
 import type { Transaction } from '#/libs/database'
 
+import { user } from '#/libs/database/schema/auth'
 import { angsuran } from '#/libs/database/schema/pembiayaan'
+
+export const member = alias(user, 'member')
+export const creator = alias(user, 'creator')
+export const approver = alias(user, 'approver')
 
 export async function getApprovedTotals(tx: Transaction, pembiayaanId: number) {
   const [totals] = await tx
@@ -14,10 +20,4 @@ export async function getApprovedTotals(tx: Transaction, pembiayaanId: number) {
     .where(and(eq(angsuran.pembiayaanId, pembiayaanId), eq(angsuran.statusApproved, 'approved')))
 
   return totals ?? { totalPembayaran: 0, totalMargin: 0 }
-}
-
-export function roundProportion(amount: number, numerator: number, denominator: number) {
-  const product = BigInt(amount) * BigInt(numerator)
-  const divisor = BigInt(denominator)
-  return Number((2n * product + divisor) / (2n * divisor))
 }

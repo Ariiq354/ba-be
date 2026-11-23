@@ -20,7 +20,11 @@ const transactionSources = {
   shu: { prefix: 'SHU', table: jurnal },
 } as const
 
-export async function allocateTransactionCode(tx: Transaction, kind: TransactionKind, date: string) {
+export async function allocateTransactionCodes(tx: Transaction, kind: TransactionKind, date: string, count: number) {
+  if (count <= 0) {
+    return []
+  }
+
   const source = transactionSources[kind]
   const dateSegment = date.replaceAll('-', '')
   const prefix = `${source.prefix}-${dateSegment}-`
@@ -31,16 +35,32 @@ export async function allocateTransactionCode(tx: Transaction, kind: Transaction
   `)
 
   // Internal and external transactions share both the daily sequence and its lock.
-  let sequence = 0
-  for (const { table } of Object.values(transactionSources).filter((candidate) => candidate.prefix === source.prefix)) {
-    const [last] = await tx
-      .select({
-        sequence: sql<number>`coalesce(max(split_part(${table.kodeTransaksi}, '-', 3)::integer), 0)`.mapWith(Number),
-      })
-      .from(table)
-      .where(like(table.kodeTransaksi, `${prefix}%`))
-    sequence = Math.max(sequence, last?.sequence ?? 0)
-  }
+  const sharedSources = Object.values(transactionSources).filter((candidate) => candidate.prefix === source.prefix)
+  const results = await Promise.all(
+    sharedSources.map(({ table }) =>
+      tx
+        .select({
+          sequence: sql<number>`coalesce(
+            max(
+              case
+                when split_part(${table.kodeTransaksi}, '-', 3) ~ '^[0-9]+$'
+                then split_part(${table.kodeTransaksi}, '-', 3)::integer
+              end
+            ),
+            0
+          )`.mapWith(Number),
+        })
+        .from(table)
+        .where(like(table.kodeTransaksi, `${prefix}%`)),
+    ),
+  )
 
-  return `${prefix}${String(sequence + 1).padStart(3, '0')}`
+  const sequence = results.reduce((max, [last]) => Math.max(max, last?.sequence ?? 0), 0)
+
+  return Array.from({ length: count }, (_, index) => `${prefix}${String(sequence + index + 1).padStart(3, '0')}`)
+}
+
+export async function allocateTransactionCode(tx: Transaction, kind: TransactionKind, date: string) {
+  const [code] = await allocateTransactionCodes(tx, kind, date, 1)
+  return code!
 }

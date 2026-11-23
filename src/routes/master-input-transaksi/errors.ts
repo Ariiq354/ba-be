@@ -14,3 +14,9 @@ export class InactiveAkunError extends HTTPError.id('INACTIVE_ACCOUNT_ERROR', 40
     this.ids = ids
   }
 }
+
+export class SameTemplateAkunError extends HTTPError.id('SAME_TEMPLATE_ACCOUNT_ERROR', 400) {
+  constructor() {
+    super('Akun debit dan akun kredit tidak boleh sama')
+  }
+}

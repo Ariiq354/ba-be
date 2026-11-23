@@ -1,22 +1,30 @@
 import { and, asc, eq, ilike, inArray, or } from 'drizzle-orm'
 
+import { SYSTEM_AKUN_IDS } from '#/libs/config'
 import { db } from '#/libs/database'
 import { akunKeuangan } from '#/libs/database/schema/akun'
 import { templateTransaksi } from '#/libs/database/schema/master'
 import { ItemNotFoundError, ItemsNotFoundError } from '#/libs/errors'
-import { isUniqueViolation } from '#/libs/pgcode'
+import { isForeignKeyViolation, isUniqueViolation } from '#/libs/pgcode'
 
 import type * as MasterAkunModel from './model'
 
-import { AkunUsedByTemplateError, DuplicateKodeAkunError } from './errors'
+import { AkunInUseError, AkunUsedByTemplateError, DuplicateKodeAkunError, SystemAkunProtectedError } from './errors'
 
 export const MasterAkunService = {
   async createAkun(data: MasterAkunModel.Post['Body']) {
+    const kodeAkun = data.kodeAkun.trim()
+    const namaAkun = data.namaAkun.trim()
+
     try {
-      await db.insert(akunKeuangan).values(data)
+      await db.insert(akunKeuangan).values({
+        ...data,
+        kodeAkun,
+        namaAkun,
+      })
     } catch (error) {
       if (isUniqueViolation(error)) {
-        return new DuplicateKodeAkunError({ kodeAkun: data.kodeAkun })
+        return new DuplicateKodeAkunError({ kodeAkun })
       }
       throw error
     }
@@ -34,69 +42,125 @@ export const MasterAkunService = {
       conditions.push(or(ilike(akunKeuangan.kodeAkun, searchPattern), ilike(akunKeuangan.namaAkun, searchPattern)))
     }
 
-    const akunQuery = db
-      .select({
-        id: akunKeuangan.id,
-        kodeAkun: akunKeuangan.kodeAkun,
-        namaAkun: akunKeuangan.namaAkun,
-        kategori: akunKeuangan.kategori,
-        normalBalance: akunKeuangan.normalBalance,
-        isActive: akunKeuangan.isActive,
-      })
-      .from(akunKeuangan)
-      .where(and(...conditions))
-      .orderBy(asc(akunKeuangan.kodeAkun))
-
+    const condition = and(...conditions)
     const offset = (query.page - 1) * query.limit
-    const total = await db.$count(akunQuery)
-    const data = await akunQuery.limit(query.limit).offset(offset)
+    const [total, data] = await Promise.all([
+      db.$count(akunKeuangan, condition),
+      db
+        .select({
+          id: akunKeuangan.id,
+          kodeAkun: akunKeuangan.kodeAkun,
+          namaAkun: akunKeuangan.namaAkun,
+          kategori: akunKeuangan.kategori,
+          normalBalance: akunKeuangan.normalBalance,
+          isActive: akunKeuangan.isActive,
+        })
+        .from(akunKeuangan)
+        .where(condition)
+        .orderBy(asc(akunKeuangan.kodeAkun))
+        .limit(query.limit)
+        .offset(offset),
+    ])
 
     return { total, data } satisfies MasterAkunModel.Get['Response'][200]
   },
 
   async updateAkun(id: MasterAkunModel.ByIdPatch['Params']['id'], data: MasterAkunModel.ByIdPatch['Body']) {
-    try {
-      const updatedRows = await db.update(akunKeuangan).set(data).where(eq(akunKeuangan.id, id)).returning()
+    const kodeAkun = data.kodeAkun?.trim()
+    const namaAkun = data.namaAkun?.trim()
 
-      if (updatedRows.length === 0) {
-        return new ItemNotFoundError({
+    await db.transaction(async (tx) => {
+      const [existing] = await tx
+        .select({
+          id: akunKeuangan.id,
+          kategori: akunKeuangan.kategori,
+          normalBalance: akunKeuangan.normalBalance,
+        })
+        .from(akunKeuangan)
+        .where(eq(akunKeuangan.id, id))
+        .for('update')
+
+      if (!existing) {
+        throw new ItemNotFoundError({
           id,
           message: `Akun dengan ID '${id}' tidak ditemukan`,
         })
       }
-    } catch (error) {
-      if (data.kodeAkun !== undefined && isUniqueViolation(error)) {
-        return new DuplicateKodeAkunError({ kodeAkun: data.kodeAkun })
+
+      if (
+        SYSTEM_AKUN_IDS.has(id) &&
+        (data.isActive === false ||
+          (data.kategori !== undefined && data.kategori !== existing.kategori) ||
+          (data.normalBalance !== undefined && data.normalBalance !== existing.normalBalance))
+      ) {
+        throw new SystemAkunProtectedError({
+          ids: [id],
+          message: `Akun sistem dengan ID '${id}' tidak dapat dinonaktifkan atau diubah kategori/saldo normalnya`,
+        })
       }
-      throw error
-    }
+
+      try {
+        await tx
+          .update(akunKeuangan)
+          .set({
+            ...data,
+            kodeAkun,
+            namaAkun,
+          })
+          .where(eq(akunKeuangan.id, id))
+      } catch (error) {
+        if (kodeAkun !== undefined && isUniqueViolation(error)) {
+          throw new DuplicateKodeAkunError({ kodeAkun })
+        }
+        throw error
+      }
+    })
   },
 
   async deleteAkun(ids: MasterAkunModel.Delete['Body']['ids']) {
-    return db.transaction(async (tx) => {
-      await tx
+    const uniqueIds = [...new Set(ids)]
+
+    await db.transaction(async (tx) => {
+      const existing = await tx
         .select({ id: akunKeuangan.id })
         .from(akunKeuangan)
-        .where(inArray(akunKeuangan.id, ids))
+        .where(inArray(akunKeuangan.id, uniqueIds))
         .orderBy(asc(akunKeuangan.id))
         .for('update')
+
+      const existingIds = new Set(existing.map((row) => row.id))
+      const missingIds = uniqueIds.filter((id) => !existingIds.has(id))
+      if (missingIds.length > 0) {
+        throw new ItemsNotFoundError({
+          ids: missingIds,
+          message: `Akun dengan ID '${missingIds.join(', ')}' tidak ditemukan`,
+        })
+      }
+
+      const protectedIds = uniqueIds.filter((id) => SYSTEM_AKUN_IDS.has(id))
+      if (protectedIds.length > 0) {
+        throw new SystemAkunProtectedError({ ids: protectedIds })
+      }
 
       const templates = await tx
         .select({ akunDebitId: templateTransaksi.akunDebitId, akunKreditId: templateTransaksi.akunKreditId })
         .from(templateTransaksi)
-        .where(or(inArray(templateTransaksi.akunDebitId, ids), inArray(templateTransaksi.akunKreditId, ids)))
+        .where(
+          or(inArray(templateTransaksi.akunDebitId, uniqueIds), inArray(templateTransaksi.akunKreditId, uniqueIds)),
+        )
 
       if (templates.length > 0) {
         const referencedIds = new Set(templates.flatMap((template) => [template.akunDebitId, template.akunKreditId]))
-        throw new AkunUsedByTemplateError({ ids: [...new Set(ids)].filter((id) => referencedIds.has(id)) })
+        throw new AkunUsedByTemplateError({ ids: uniqueIds.filter((id) => referencedIds.has(id)) })
       }
 
-      const deletedRows = await tx.delete(akunKeuangan).where(inArray(akunKeuangan.id, ids)).returning()
-      if (deletedRows.length === 0) {
-        return new ItemsNotFoundError({
-          ids,
-          message: `Akun dengan ID '${ids.join(', ')}' tidak ditemukan`,
-        })
+      try {
+        await tx.delete(akunKeuangan).where(inArray(akunKeuangan.id, uniqueIds))
+      } catch (error) {
+        if (isForeignKeyViolation(error)) {
+          throw new AkunInUseError({ ids: uniqueIds })
+        }
+        throw error
       }
     })
   },

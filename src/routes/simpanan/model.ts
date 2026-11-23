@@ -2,13 +2,14 @@ import type { UnwrapModels } from 'elysia'
 
 import { t } from 'elysia'
 
+import { PAYMENT_METHODS } from '#/libs/akun'
 import { ErrorSchema, ForbiddenSchema, SuccessSchema, UnauthorizedSchema, ValidationErrorSchema } from '#/libs/errors'
-import { jumlahSahamSchema, searchSchema } from '#/libs/schema'
+import { jumlahSahamSchema, positiveRupiahSchema, searchSchema } from '#/libs/schema'
 
-import { PAYMENT_METHODS, SHARE_PAYMENT_METHODS } from './constants'
+import { SHARE_PAYMENT_METHODS } from './constants'
 
 const databaseIdSchema = t.Integer({ minimum: 1 })
-const positiveIntegerSchema = t.Integer({ minimum: 1 })
+const positiveIntegerSchema = positiveRupiahSchema
 const idParamsSchema = t.Object({
   id: databaseIdSchema,
 })

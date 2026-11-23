@@ -3,8 +3,9 @@ import type { UnwrapModels } from 'elysia'
 import { t } from 'elysia'
 
 import { ErrorSchema, ForbiddenSchema, SuccessSchema, UnauthorizedSchema } from '#/libs/errors'
+import { positiveRupiahSchema, rupiahSchema } from '#/libs/schema'
 
-const amountSchema = t.Integer({ minimum: 0 })
+const amountSchema = rupiahSchema
 
 const laporanQuerySchema = t.Object({
   tahun: t.Integer({ minimum: 1, maximum: 9999 }),
@@ -142,7 +143,7 @@ export const TemplatePost = {
   Body: t.Object({
     masterInputTransaksiId: t.Integer({ minimum: 1 }),
     tanggalTransaksi: t.String({ format: 'date' }),
-    nominal: t.Integer({ minimum: 1 }),
+    nominal: positiveRupiahSchema,
     keterangan: t.Optional(t.Nullable(t.String())),
   }),
   Response: Post.Response,

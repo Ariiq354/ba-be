@@ -3,6 +3,7 @@ import type { UnwrapModels } from 'elysia'
 import { t } from 'elysia'
 
 import { ErrorSchema, ForbiddenSchema, SuccessSchema, UnauthorizedSchema, ValidationErrorSchema } from '#/libs/errors'
+import { positiveRupiahSchema } from '#/libs/schema'
 
 const tahunSchema = t.Integer({ minimum: 1, maximum: 9999 })
 
@@ -79,7 +80,7 @@ export type ReferensiGet = UnwrapModels<typeof ReferensiGet>
 export const Post = {
   Body: t.Object({
     tahun: tahunSchema,
-    totalShu: t.Integer({ minimum: 1 }),
+    totalShu: positiveRupiahSchema,
   }),
   Response: {
     201: SuccessSchema,

@@ -5,9 +5,13 @@ import type { Transaction } from '#/libs/database'
 import { akunKeuangan } from '#/libs/database/schema/akun'
 import { ItemsNotFoundError } from '#/libs/errors'
 
-import { InactiveAkunError } from './errors'
+import { InactiveAkunError, SameTemplateAkunError } from './errors'
 
 export async function validateTemplateAkun(tx: Transaction, akunDebitId: number, akunKreditId: number) {
+  if (akunDebitId === akunKreditId) {
+    throw new SameTemplateAkunError()
+  }
+
   const ids = [...new Set([akunDebitId, akunKreditId])]
   const rows = await tx
     .select({ id: akunKeuangan.id, isActive: akunKeuangan.isActive })

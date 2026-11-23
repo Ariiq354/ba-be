@@ -1,6 +1,7 @@
 import { and, desc, eq, gte, ilike, inArray, isNotNull, isNull, lte, or, sql } from 'drizzle-orm'
 import { alias } from 'drizzle-orm/pg-core'
 
+import { assertActiveAccounts, assertPaymentAccount, PAYMENT_ACCOUNTS } from '#/libs/akun'
 import { AkunId } from '#/libs/config'
 import { db } from '#/libs/database'
 import { user } from '#/libs/database/schema/auth'
@@ -8,16 +9,13 @@ import { jurnal, jurnalDetail } from '#/libs/database/schema/jurnal'
 import { margin } from '#/libs/database/schema/master'
 import { angsuran, pembiayaan } from '#/libs/database/schema/pembiayaan'
 import { getJakartaDate } from '#/libs/date'
-import { ItemNotFoundError } from '#/libs/errors'
-import { assertPenggunaAccess, getPenggunaAccessCondition } from '#/libs/penggunaAccess'
+import { InvalidRejectionReasonError, ItemNotFoundError, PembiayaanNotFoundError } from '#/libs/errors'
+import { roundProportion } from '#/libs/math'
+import { assertMember, assertPenggunaAccess, getPenggunaAccessCondition } from '#/libs/penggunaAccess'
 import { allocateTransactionCode } from '#/libs/transaction'
 
 import type * as PembiayaanModel from './model'
 
-import { roundProportion } from '../angsuran/utils'
-import { PAYMENT_ACCOUNTS } from '../simpanan/constants'
-import { InvalidRejectionReasonError } from '../simpanan/errors'
-import { assertActiveAccounts, assertMember, assertPaymentAccount } from '../simpanan/utils'
 import {
   InvalidPembiayaanError,
   MarginOverrideForbiddenError,
@@ -25,11 +23,10 @@ import {
   PembiayaanAlreadyProcessedError,
   PembiayaanAlreadyTransferredError,
   PembiayaanNotDeletedError,
-  PembiayaanNotFoundError,
   PembiayaanNotTransferredError,
   PembiayaanTransferredCancellationError,
 } from './errors'
-import { recordWakalahTransfer } from './utils'
+import { calculatePembiayaanMargin, recordWakalahTransfer } from './utils'
 
 const member = alias(user, 'member')
 const creator = alias(user, 'creator')
@@ -155,7 +152,7 @@ export const PembiayaanService = {
       conditions.push(inArray(pembiayaan.userId, accessibleUsers))
     }
     if (query.userId !== undefined) {
-      await assertPenggunaAccess(db, actorId, query.userId)
+      await assertPenggunaAccess(db, actorId, query.userId, { condition: accessCondition })
       conditions.push(eq(pembiayaan.userId, query.userId))
     }
     if (query.status !== 'all') {
@@ -172,6 +169,7 @@ export const PembiayaanService = {
       conditions.push(ilike(pembiayaan.kodeTransaksi, `%${query.search}%`))
     }
 
+    const whereCondition = and(...conditions)
     const qb = db
       .select({
         id: pembiayaan.id,
@@ -201,11 +199,13 @@ export const PembiayaanService = {
       .innerJoin(member, eq(member.id, pembiayaan.userId))
       .innerJoin(creator, eq(creator.id, pembiayaan.createdBy))
       .leftJoin(approver, eq(approver.id, pembiayaan.approvedBy))
-      .where(and(...conditions))
+      .where(whereCondition)
       .orderBy(desc(eq(pembiayaan.statusApproved, 'pending')), desc(pembiayaan.createdAt), desc(pembiayaan.id))
 
-    const total = await db.$count(pembiayaan, and(...conditions))
-    const rows = await qb.limit(query.limit).offset((query.page - 1) * query.limit)
+    const [total, rows] = await Promise.all([
+      db.$count(pembiayaan, whereCondition),
+      qb.limit(query.limit).offset((query.page - 1) * query.limit),
+    ])
     const data: PembiayaanModel.Get['Response'][200]['data'] = rows.map(({ akunId, ...row }) => ({
       ...row,
       metodePembayaran: akunId === AkunId.KAS ? 'Tunai' : 'Transfer',
@@ -246,7 +246,7 @@ export const PembiayaanService = {
     const jumlahMargin =
       data.jangkaWaktuBulan === undefined
         ? undefined
-        : Math.round((data.jumlahPokok * persenMarginTahun * data.jangkaWaktuBulan) / (100 * 12))
+        : calculatePembiayaanMargin(data.jumlahPokok, persenMarginTahun, data.jangkaWaktuBulan)
 
     return { persenMarginTahun, jumlahMargin } satisfies PembiayaanModel.SimulasiMarginPost['Response'][200]
   },
@@ -287,7 +287,7 @@ export const PembiayaanService = {
         throw new MarginPembiayaanNotFoundError()
       }
       const persenMarginTahun = data.persenMarginTahun ?? selectedMargin.persenMarginTahun
-      const jumlahMargin = Math.round((data.jumlahPokok * persenMarginTahun * data.jangkaWaktuBulan) / (100 * 12))
+      const jumlahMargin = calculatePembiayaanMargin(data.jumlahPokok, persenMarginTahun, data.jangkaWaktuBulan)
       const biayaAkad = selectedMargin.biayaAkad
 
       const tanggalPengajuan = getJakartaDate()

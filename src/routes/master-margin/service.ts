@@ -1,4 +1,4 @@
-import { desc, eq, inArray } from 'drizzle-orm'
+import { asc, desc, eq, inArray } from 'drizzle-orm'
 
 import { db } from '#/libs/database'
 import { margin } from '#/libs/database/schema/master'
@@ -6,8 +6,14 @@ import { ItemNotFoundError, ItemsNotFoundError } from '#/libs/errors'
 
 import type * as MasterMarginModel from './model'
 
+import { InvalidMarginRangeError } from './errors'
+
 export const MasterMarginService = {
   async createMargin(data: MasterMarginModel.Post['Body']) {
+    if (data.maxNominal !== null && data.maxNominal < data.minNominal) {
+      throw new InvalidMarginRangeError()
+    }
+
     await db.insert(margin).values(data)
   },
 
@@ -25,31 +31,57 @@ export const MasterMarginService = {
       .orderBy(desc(margin.createdAt), desc(margin.id))
 
     const offset = (query.page - 1) * query.limit
-    const total = await db.$count(margin)
-    const data = await marginQuery.limit(query.limit).offset(offset)
+    const [total, data] = await Promise.all([db.$count(margin), marginQuery.limit(query.limit).offset(offset)])
 
     return { total, data } satisfies MasterMarginModel.Get['Response'][200]
   },
 
   async updateMargin(id: MasterMarginModel.ByIdPatch['Params']['id'], data: MasterMarginModel.ByIdPatch['Body']) {
-    const updatedRows = await db.update(margin).set(data).where(eq(margin.id, id)).returning()
+    await db.transaction(async (tx) => {
+      const [existing] = await tx
+        .select({ minNominal: margin.minNominal, maxNominal: margin.maxNominal })
+        .from(margin)
+        .where(eq(margin.id, id))
+        .for('update')
 
-    if (updatedRows.length === 0) {
-      return new ItemNotFoundError({
-        id,
-        message: `Margin dengan ID '${id}' tidak ditemukan`,
-      })
-    }
+      if (!existing) {
+        throw new ItemNotFoundError({
+          id,
+          message: `Margin dengan ID '${id}' tidak ditemukan`,
+        })
+      }
+
+      const nextMinNominal = data.minNominal ?? existing.minNominal
+      const nextMaxNominal = data.maxNominal !== undefined ? data.maxNominal : existing.maxNominal
+      if (nextMaxNominal !== null && nextMaxNominal < nextMinNominal) {
+        throw new InvalidMarginRangeError()
+      }
+
+      await tx.update(margin).set(data).where(eq(margin.id, id))
+    })
   },
 
   async deleteMargin(ids: MasterMarginModel.Delete['Body']['ids']) {
-    const deletedRows = await db.delete(margin).where(inArray(margin.id, ids)).returning()
+    const uniqueIds = [...new Set(ids)]
 
-    if (deletedRows.length === 0) {
-      return new ItemsNotFoundError({
-        ids,
-        message: `Margin dengan ID '${ids.join(', ')}' tidak ditemukan`,
-      })
-    }
+    await db.transaction(async (tx) => {
+      const existing = await tx
+        .select({ id: margin.id })
+        .from(margin)
+        .where(inArray(margin.id, uniqueIds))
+        .orderBy(asc(margin.id))
+        .for('update')
+
+      const existingIds = new Set(existing.map((row) => row.id))
+      const missingIds = uniqueIds.filter((id) => !existingIds.has(id))
+      if (missingIds.length > 0) {
+        throw new ItemsNotFoundError({
+          ids: missingIds,
+          message: `Margin dengan ID '${missingIds.join(', ')}' tidak ditemukan`,
+        })
+      }
+
+      await tx.delete(margin).where(inArray(margin.id, uniqueIds))
+    })
   },
 }

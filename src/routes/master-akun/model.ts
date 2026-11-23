@@ -2,11 +2,12 @@ import type { UnwrapModels } from 'elysia'
 
 import { t } from 'elysia'
 
-import { ErrorSchema, ForbiddenSchema, SuccessSchema, UnauthorizedSchema } from '#/libs/errors'
+import { ErrorSchema, ForbiddenSchema, SuccessSchema, UnauthorizedSchema, ValidationErrorSchema } from '#/libs/errors'
 import { deleteBulkSchema, idParamsSchema, paginationSchema, searchSchema } from '#/libs/schema'
 
 const kategoriAkunValues = ['aktiva', 'pasiva', 'pendapatan', 'biaya'] as const
 const normalBalanceValues = ['debit', 'kredit'] as const
+const nonEmptyStringSchema = t.String({ minLength: 1, pattern: '\\S' })
 
 export const Get = {
   Query: t.Object({
@@ -37,8 +38,8 @@ export type Get = UnwrapModels<typeof Get>
 
 export const Post = {
   Body: t.Object({
-    kodeAkun: t.String({ minLength: 1 }),
-    namaAkun: t.String({ minLength: 1 }),
+    kodeAkun: nonEmptyStringSchema,
+    namaAkun: nonEmptyStringSchema,
     kategori: t.UnionEnum(kategoriAkunValues),
     normalBalance: t.UnionEnum(normalBalanceValues),
     isActive: t.Boolean({ default: true }),
@@ -48,6 +49,7 @@ export const Post = {
     401: UnauthorizedSchema,
     403: ForbiddenSchema,
     409: ErrorSchema,
+    422: ValidationErrorSchema,
   },
 } as const
 
@@ -55,13 +57,23 @@ export type Post = UnwrapModels<typeof Post>
 
 export const ByIdPatch = {
   Params: idParamsSchema,
-  Body: t.Partial(Post.Body),
+  Body: t.Partial(
+    t.Object({
+      kodeAkun: nonEmptyStringSchema,
+      namaAkun: nonEmptyStringSchema,
+      kategori: t.UnionEnum(kategoriAkunValues),
+      normalBalance: t.UnionEnum(normalBalanceValues),
+      isActive: t.Boolean(),
+    }),
+    { minProperties: 1 },
+  ),
   Response: {
     200: SuccessSchema,
     401: UnauthorizedSchema,
     403: ForbiddenSchema,
     404: ErrorSchema,
     409: ErrorSchema,
+    422: ValidationErrorSchema,
   },
 } as const
 
@@ -75,6 +87,7 @@ export const Delete = {
     403: ForbiddenSchema,
     404: ErrorSchema,
     409: ErrorSchema,
+    422: ValidationErrorSchema,
   },
 } as const
 

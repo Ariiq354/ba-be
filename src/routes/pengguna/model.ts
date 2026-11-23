@@ -60,10 +60,10 @@ export type ProfileGet = UnwrapModels<typeof ProfileGet>
 
 export const ProfilePatch = {
   Body: t.Object({
-    name: t.Optional(t.String({ minLength: 1 })),
+    name: t.Optional(t.String({ minLength: 1, pattern: '\\S' })),
     imageAction: t.Optional(t.UnionEnum(['keep', 'update'])),
     image: t.Optional(t.String({ minLength: 1 })),
-    noHp: t.String({ minLength: 1 }),
+    noHp: t.String({ minLength: 1, pattern: '\\S' }),
     nik: t.Optional(t.String({ minLength: 1 })),
     namaBank: t.Optional(t.String({ minLength: 1 })),
     noRekening: t.Optional(t.String({ minLength: 1 })),
@@ -96,6 +96,7 @@ export const ProfilePatch = {
     401: UnauthorizedSchema,
     404: ErrorSchema,
     409: ErrorSchema,
+    422: ValidationErrorSchema,
   },
 } as const
 

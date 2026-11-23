@@ -38,8 +38,7 @@ export const MasterAkunRoutes = new Elysia({ prefix: 'master-akun', tags: ['Mast
       response: MasterAkunModel.ByIdPatch.Response,
     },
     async ({ params, body }) => {
-      const result = await MasterAkunService.updateAkun(params.id, body)
-      if (result instanceof HTTPError) return result
+      await MasterAkunService.updateAkun(params.id, body)
       return status(200, { message: 'Success' })
     },
   )
@@ -51,8 +50,7 @@ export const MasterAkunRoutes = new Elysia({ prefix: 'master-akun', tags: ['Mast
       response: MasterAkunModel.Delete.Response,
     },
     async ({ body }) => {
-      const result = await MasterAkunService.deleteAkun(body.ids)
-      if (result instanceof HTTPError) return result
+      await MasterAkunService.deleteAkun(body.ids)
       return status(200, { message: 'Success' })
     },
   )

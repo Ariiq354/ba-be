@@ -1,5 +1,5 @@
 import { sql } from 'drizzle-orm'
-import { check, date, index, integer, snakeCase, text } from 'drizzle-orm/pg-core'
+import { bigint, check, date, index, integer, snakeCase, text } from 'drizzle-orm/pg-core'
 
 import { akunKeuangan } from './akun'
 import { user } from './auth'
@@ -10,8 +10,8 @@ export const pembiayaanEksternal = snakeCase.table(
   {
     id: integer().primaryKey().generatedByDefaultAsIdentity(),
     kodeTransaksi: text().notNull().unique(),
-    jumlahPokok: integer().notNull(),
-    jumlahMargin: integer().notNull().default(0),
+    jumlahPokok: bigint({ mode: 'number' }).notNull(),
+    jumlahMargin: bigint({ mode: 'number' }).notNull().default(0),
     akunId: integer()
       .notNull()
       .references(() => akunKeuangan.id),
@@ -41,8 +41,8 @@ export const angsuranEksternal = snakeCase.table(
       .references(() => pembiayaanEksternal.id),
     kodeTransaksi: text().notNull().unique(),
     tanggalTransaksi: date().notNull(),
-    jumlahPembayaran: integer().notNull(),
-    jumlahMargin: integer().notNull().default(0),
+    jumlahPembayaran: bigint({ mode: 'number' }).notNull(),
+    jumlahMargin: bigint({ mode: 'number' }).notNull().default(0),
     akunId: integer()
       .notNull()
       .references(() => akunKeuangan.id),

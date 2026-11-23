@@ -2,10 +2,9 @@ import type { UnwrapModels } from 'elysia'
 
 import { t } from 'elysia'
 
+import { PAYMENT_METHODS } from '#/libs/akun'
 import { ErrorSchema, ForbiddenSchema, SuccessSchema, UnauthorizedSchema, ValidationErrorSchema } from '#/libs/errors'
-import { searchSchema } from '#/libs/schema'
-
-import { PAYMENT_METHODS } from '../simpanan/constants'
+import { positiveRupiahSchema, searchSchema } from '#/libs/schema'
 
 const databaseIdSchema = t.Integer({ minimum: 1 })
 const idParamsSchema = t.Object({ id: databaseIdSchema })
@@ -122,7 +121,7 @@ export type OptionsGet = UnwrapModels<typeof OptionsGet>
 
 export const SimulasiMarginPost = {
   Body: t.Object({
-    jumlahPokok: t.Integer({ minimum: 1 }),
+    jumlahPokok: t.Optional(positiveRupiahSchema),
     jangkaWaktuBulan: t.Optional(t.Integer({ minimum: 1 })),
     persenMarginTahun: t.Optional({
       ...marginPercentSchema,
@@ -149,7 +148,7 @@ export const Post = {
           'Pemilik pembiayaan. Default pengguna login. Pengajuan untuk anggota lain dibatasi peran dan kelompok PJ.',
       }),
     ),
-    jumlahPokok: t.Integer({ minimum: 1 }),
+    jumlahPokok: positiveRupiahSchema,
     jangkaWaktuBulan: t.Integer({ minimum: 1 }),
     tujuan: t.String({ minLength: 1 }),
     metodePembayaran: paymentMethodSchema,

@@ -3,7 +3,7 @@ import type { UnwrapModels } from 'elysia'
 import { t } from 'elysia'
 
 import { ErrorSchema, ForbiddenSchema, SuccessSchema, UnauthorizedSchema, ValidationErrorSchema } from '#/libs/errors'
-import { searchSchema } from '#/libs/schema'
+import { positiveRupiahSchema, searchSchema } from '#/libs/schema'
 
 const databaseIdSchema = t.Integer({ minimum: 1 })
 const errorResponses = {
@@ -51,7 +51,7 @@ export type Get = UnwrapModels<typeof Get>
 export const Post = {
   Body: t.Object({
     pembiayaanEksternalId: databaseIdSchema,
-    jumlahPembayaran: t.Integer({ minimum: 1 }),
+    jumlahPembayaran: positiveRupiahSchema,
     tanggalTransaksi: t.Optional(t.String({ format: 'date' })),
     keterangan: t.Optional(t.String()),
   }),

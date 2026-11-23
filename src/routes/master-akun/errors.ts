@@ -17,3 +17,21 @@ export class AkunUsedByTemplateError extends HTTPError.id('ACCOUNT_USED_BY_TEMPL
     this.ids = ids
   }
 }
+
+export class SystemAkunProtectedError extends HTTPError.id('SYSTEM_ACCOUNT_PROTECTED_ERROR', 409) {
+  readonly ids: number[]
+
+  constructor({ ids, message }: { ids: number[]; message?: string }) {
+    super(message ?? `Akun sistem dengan ID '${ids.join(', ')}' tidak dapat dihapus`)
+    this.ids = ids
+  }
+}
+
+export class AkunInUseError extends HTTPError.id('ACCOUNT_IN_USE_ERROR', 409) {
+  readonly ids: number[]
+
+  constructor({ ids }: { ids: number[] }) {
+    super(`Akun dengan ID '${ids.join(', ')}' masih digunakan dalam transaksi dan tidak dapat dihapus`)
+    this.ids = ids
+  }
+}

@@ -1,4 +1,5 @@
-import { date, index, integer, snakeCase, text, timestamp } from 'drizzle-orm/pg-core'
+import { sql } from 'drizzle-orm'
+import { bigint, check, date, index, integer, snakeCase, text, timestamp } from 'drizzle-orm/pg-core'
 
 import { akunKeuangan } from './akun'
 import { user } from './auth'
@@ -13,10 +14,10 @@ export const pembiayaan = snakeCase.table(
     userId: integer()
       .notNull()
       .references(() => user.id),
-    jumlahPokok: integer().notNull(),
+    jumlahPokok: bigint({ mode: 'number' }).notNull(),
     persenMarginTahun: integer().notNull(),
-    jumlahMargin: integer().notNull().default(0),
-    biayaAkad: integer().notNull(),
+    jumlahMargin: bigint({ mode: 'number' }).notNull().default(0),
+    biayaAkad: bigint({ mode: 'number' }).notNull(),
     akunId: integer()
       .notNull()
       .references(() => akunKeuangan.id),
@@ -37,9 +38,15 @@ export const pembiayaan = snakeCase.table(
     ...createdUpdated,
   },
   (table) => [
+    check('pembiayaan_pokok_check', sql`${table.jumlahPokok} > 0`),
+    check('pembiayaan_margin_check', sql`${table.jumlahMargin} >= 0`),
+    check('pembiayaan_persen_margin_check', sql`${table.persenMarginTahun} >= 0`),
+    check('pembiayaan_biaya_akad_check', sql`${table.biayaAkad} >= 0`),
+    check('pembiayaan_tenor_check', sql`${table.jangkaWaktuBulan} > 0`),
     index('pembiayaan_user_id_idx').on(table.userId),
     index('pembiayaan_akun_id_idx').on(table.akunId),
     index('pembiayaan_tanggal_pembiayaan_idx').on(table.tanggalPembiayaan),
+    index('pembiayaan_status_approved_idx').on(table.statusApproved),
   ],
 )
 
@@ -52,8 +59,8 @@ export const angsuran = snakeCase.table(
       .references(() => pembiayaan.id),
     kodeTransaksi: text().notNull().unique(),
     tanggalTransaksi: date().notNull(),
-    jumlahPembayaran: integer().notNull(),
-    jumlahMargin: integer().notNull().default(0),
+    jumlahPembayaran: bigint({ mode: 'number' }).notNull(),
+    jumlahMargin: bigint({ mode: 'number' }).notNull().default(0),
     akunId: integer()
       .notNull()
       .references(() => akunKeuangan.id),
@@ -68,8 +75,14 @@ export const angsuran = snakeCase.table(
     ...createdUpdated,
   },
   (table) => [
+    check('angsuran_pembayaran_check', sql`${table.jumlahPembayaran} > 0`),
+    check(
+      'angsuran_margin_check',
+      sql`${table.jumlahMargin} >= 0 and ${table.jumlahMargin} <= ${table.jumlahPembayaran}`,
+    ),
     index('angsuran_pembiayaan_id_idx').on(table.pembiayaanId),
     index('angsuran_akun_id_idx').on(table.akunId),
     index('angsuran_tanggal_transaksi_idx').on(table.tanggalTransaksi),
+    index('angsuran_status_approved_idx').on(table.statusApproved),
   ],
 )

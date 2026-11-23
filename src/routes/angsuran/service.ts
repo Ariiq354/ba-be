@@ -1,20 +1,19 @@
 import { and, desc, eq, ilike, inArray, or } from 'drizzle-orm'
 
+import { assertActiveAccounts, assertPaymentAccount, PAYMENT_ACCOUNTS } from '#/libs/akun'
 import { AkunId } from '#/libs/config'
 import { db } from '#/libs/database'
 import { user } from '#/libs/database/schema/auth'
 import { jurnal, jurnalDetail } from '#/libs/database/schema/jurnal'
 import { angsuran, pembiayaan } from '#/libs/database/schema/pembiayaan'
 import { getJakartaDate } from '#/libs/date'
-import { assertPenggunaAccess, getPenggunaAccessCondition } from '#/libs/penggunaAccess'
+import { InvalidRejectionReasonError, PembiayaanNotFoundError } from '#/libs/errors'
+import { roundProportion } from '#/libs/math'
+import { assertMember, assertPenggunaAccess, getPenggunaAccessCondition } from '#/libs/penggunaAccess'
 import { allocateTransactionCode } from '#/libs/transaction'
 
 import type * as AngsuranModel from './model'
 
-import { PembiayaanNotFoundError } from '../pembiayaan/errors'
-import { PAYMENT_ACCOUNTS } from '../simpanan/constants'
-import { InvalidRejectionReasonError } from '../simpanan/errors'
-import { approver, assertActiveAccounts, assertMember, assertPaymentAccount, creator, member } from '../simpanan/utils'
 import {
   AngsuranAlreadyProcessedError,
   AngsuranExceedsRemainingError,
@@ -22,7 +21,7 @@ import {
   AngsuranNotFoundError,
   PembiayaanNotApprovedError,
 } from './errors'
-import { getApprovedTotals, roundProportion } from './utils'
+import { approver, creator, getApprovedTotals, member } from './utils'
 
 export const AngsuranService = {
   async getPendingCount() {
@@ -42,7 +41,7 @@ export const AngsuranService = {
       conditions.push(inArray(pembiayaan.userId, accessibleUsers))
     }
     if (query.userId !== undefined) {
-      await assertPenggunaAccess(db, actorId, query.userId)
+      await assertPenggunaAccess(db, actorId, query.userId, { condition: accessCondition })
       conditions.push(eq(pembiayaan.userId, query.userId))
     }
     if (query.pembiayaanId !== undefined) {
@@ -55,6 +54,7 @@ export const AngsuranService = {
       conditions.push(ilike(angsuran.kodeTransaksi, `%${query.search}%`))
     }
 
+    const whereCondition = and(...conditions)
     const qb = db
       .select({
         id: angsuran.id,
@@ -79,17 +79,19 @@ export const AngsuranService = {
       .innerJoin(member, eq(member.id, pembiayaan.userId))
       .innerJoin(creator, eq(creator.id, angsuran.createdBy))
       .leftJoin(approver, eq(approver.id, angsuran.approvedBy))
-      .where(and(...conditions))
+      .where(whereCondition)
       .orderBy(desc(eq(angsuran.statusApproved, 'pending')), desc(angsuran.createdAt), desc(angsuran.id))
 
-    const total = await db.$count(
-      db
-        .select({ id: angsuran.id })
-        .from(angsuran)
-        .innerJoin(pembiayaan, eq(pembiayaan.id, angsuran.pembiayaanId))
-        .where(and(...conditions)),
-    )
-    const rows = await qb.limit(query.limit).offset((query.page - 1) * query.limit)
+    const [total, rows] = await Promise.all([
+      db.$count(
+        db
+          .select({ id: angsuran.id })
+          .from(angsuran)
+          .innerJoin(pembiayaan, eq(pembiayaan.id, angsuran.pembiayaanId))
+          .where(whereCondition),
+      ),
+      qb.limit(query.limit).offset((query.page - 1) * query.limit),
+    ])
     const data: AngsuranModel.Get['Response'][200]['data'] = rows.map(({ akunId, ...row }) => ({
       ...row,
       metodePembayaran: akunId === AkunId.KAS ? 'Tunai' : 'Transfer',
@@ -217,11 +219,14 @@ export const AngsuranService = {
       ]
       await assertActiveAccounts(tx, requiredAccountIds)
 
+      const approvedAt = new Date()
+      const tanggalJurnal = getJakartaDate(approvedAt)
+
       const [createdJournal] = await tx
         .insert(jurnal)
         .values({
           kodeTransaksi: target.kodeTransaksi,
-          tanggalTransaksi: target.tanggalTransaksi,
+          tanggalTransaksi: tanggalJurnal,
           keterangan: target.keterangan,
         })
         .returning({ id: jurnal.id })
@@ -252,7 +257,7 @@ export const AngsuranService = {
           statusApproved: 'approved',
           alasanPenolakan: null,
           approvedBy: adminId,
-          approvedAt: new Date(),
+          approvedAt,
         })
         .where(eq(angsuran.id, id))
     })

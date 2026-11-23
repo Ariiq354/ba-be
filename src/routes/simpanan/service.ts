@@ -1,5 +1,6 @@
 import { and, asc, desc, eq, ilike, inArray, or, sql } from 'drizzle-orm'
 
+import { assertActiveAccounts, assertPaymentAccount, PAYMENT_ACCOUNTS } from '#/libs/akun'
 import { AkunId, HARGA_NOMINAL_SAHAM } from '#/libs/config'
 import { db } from '#/libs/database'
 import { user } from '#/libs/database/schema/auth'
@@ -9,7 +10,14 @@ import { saham as hargaSaham } from '#/libs/database/schema/master'
 import { simpananRiwayat, simpananSaldo } from '#/libs/database/schema/simpanan'
 import { userProfile } from '#/libs/database/schema/users'
 import { getJakartaDate } from '#/libs/date'
-import { assertPenggunaAccess, getPenggunaAccessCondition } from '#/libs/penggunaAccess'
+import {
+  HargaSahamNotFoundError,
+  InsufficientBalanceError,
+  InvalidRejectionReasonError,
+  InvalidSahamAmountError,
+  NotMemberError,
+} from '#/libs/errors'
+import { assertMember, assertPenggunaAccess, getPenggunaAccessCondition } from '#/libs/penggunaAccess'
 import { calculateSahamAmounts } from '#/libs/saham'
 import { getPendingSimpanan } from '#/libs/simpananBalance'
 import { allocateTransactionCode } from '#/libs/transaction'
@@ -17,17 +25,12 @@ import { allocateTransactionCode } from '#/libs/transaction'
 import type * as SimpananModel from './model'
 
 import { PemindahbukuanService } from '../pemindahbukuan/service'
-import { PAYMENT_ACCOUNTS } from './constants'
 import {
-  HargaSahamNotFoundError,
-  InsufficientBalanceError,
-  InvalidRejectionReasonError,
   MutasiSimpananAlreadyProcessedError,
   MutasiSimpananNotDeletedError,
   MutasiSimpananNotFoundError,
-  NotMemberError,
 } from './errors'
-import { approver, assertActiveAccounts, assertMember, assertPaymentAccount, creator, member } from './utils'
+import { approver, creator, member } from './utils'
 
 export const SimpananService = {
   async getMonitoring(query: SimpananModel.MonitoringGet['Query']) {
@@ -108,7 +111,7 @@ export const SimpananService = {
     }
 
     if (query.userId !== undefined) {
-      await assertPenggunaAccess(db, actorId, query.userId)
+      await assertPenggunaAccess(db, actorId, query.userId, { condition: accessCondition })
       conditions.push(eq(simpananRiwayat.userId, query.userId))
     }
 
@@ -128,6 +131,7 @@ export const SimpananService = {
       conditions.push(ilike(simpananRiwayat.kodeTransaksi, `%${query.search}%`))
     }
 
+    const whereCondition = and(...conditions)
     const qb = db
       .select({
         id: simpananRiwayat.id,
@@ -158,15 +162,17 @@ export const SimpananService = {
       .innerJoin(member, eq(member.id, simpananRiwayat.userId))
       .innerJoin(creator, eq(creator.id, simpananRiwayat.createdBy))
       .leftJoin(approver, eq(approver.id, simpananRiwayat.approvedBy))
-      .where(and(...conditions))
+      .where(whereCondition)
       .orderBy(
         desc(eq(simpananRiwayat.statusApproved, 'pending')),
         desc(simpananRiwayat.createdAt),
         desc(simpananRiwayat.id),
       )
 
-    const total = await db.$count(simpananRiwayat, and(...conditions))
-    const rows = await qb.limit(query.limit).offset((query.page - 1) * query.limit)
+    const [total, rows] = await Promise.all([
+      db.$count(simpananRiwayat, whereCondition),
+      qb.limit(query.limit).offset((query.page - 1) * query.limit),
+    ])
     const data: SimpananModel.MutasiGet['Response'][200]['data'] = rows.map(({ akunId, ...row }) => ({
       ...row,
       metodePembayaran: akunId === AkunId.KAS ? 'Tunai' : 'Transfer',
@@ -239,7 +245,11 @@ export const SimpananService = {
       const jumlahSaham = data.jumlahSaham
       const hargaPerSaham = latestPrice.hargaJual
       const hargaNominalPerSaham = HARGA_NOMINAL_SAHAM
-      const { nilaiTransaksi, agioSaham } = calculateSahamAmounts(jumlahSaham, hargaPerSaham, hargaNominalPerSaham)
+      const amounts = calculateSahamAmounts(jumlahSaham, hargaPerSaham, hargaNominalPerSaham)
+      if (Object.values(amounts).some((amount) => !Number.isSafeInteger(amount) || amount < 0)) {
+        throw new InvalidSahamAmountError()
+      }
+      const { nilaiTransaksi, agioSaham } = amounts
       const tanggalTransaksi = getJakartaDate()
       const kodeTransaksi = await allocateTransactionCode(tx, 'simpanan', tanggalTransaksi)
 
@@ -395,7 +405,8 @@ export const SimpananService = {
           .where(eq(simpananSaldo.userId, target.userId))
       }
 
-      const tanggalJurnal = target.tanggalTransaksi
+      const approvedAt = new Date()
+      const tanggalJurnal = getJakartaDate(approvedAt)
 
       const requiredAccountIds =
         target.jenisSimpanan === 'tabungan'
@@ -486,7 +497,7 @@ export const SimpananService = {
           statusApproved: 'approved',
           alasanPenolakan: null,
           approvedBy: adminId,
-          approvedAt: new Date(),
+          approvedAt,
           saldoSetelahTransaksi,
           jumlahSahamSetelahTransaksi,
         })

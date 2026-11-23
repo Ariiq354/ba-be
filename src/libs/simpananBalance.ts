@@ -1,8 +1,32 @@
-import { and, eq, ne, sql } from 'drizzle-orm'
+import { and, asc, eq, inArray, ne, sql } from 'drizzle-orm'
 
 import type { db, Transaction } from '#/libs/database'
 
-import { pemindahbukuan, simpananRiwayat } from '#/libs/database/schema/simpanan'
+import { pemindahbukuan, simpananRiwayat, simpananSaldo } from '#/libs/database/schema/simpanan'
+
+export async function lockBalances(tx: Transaction, userIds: number[]) {
+  // Consistent ordering also covers opposite-direction transfers and new balances.
+  const ids = [...new Set(userIds)].toSorted((a, b) => a - b)
+  if (ids.length === 0) {
+    return new Map<number, typeof simpananSaldo.$inferSelect>()
+  }
+
+  for (let offset = 0; offset < ids.length; offset += 1000) {
+    await tx
+      .insert(simpananSaldo)
+      .values(ids.slice(offset, offset + 1000).map((userId) => ({ userId })))
+      .onConflictDoNothing()
+  }
+
+  const balances = await tx
+    .select()
+    .from(simpananSaldo)
+    .where(inArray(simpananSaldo.userId, ids))
+    .orderBy(asc(simpananSaldo.userId))
+    .for('update')
+
+  return new Map(balances.map((balance) => [balance.userId, balance]))
+}
 
 // Call after locking the source balance when reserving or spending funds.
 export async function getPendingSimpanan(

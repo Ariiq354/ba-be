@@ -1,5 +1,6 @@
 import { and, asc, eq, isNotNull, isNull, lt, or, sql } from 'drizzle-orm'
 
+import { assertActiveAccounts } from '#/libs/akun'
 import { AkunId } from '#/libs/config'
 import { db } from '#/libs/database'
 import { user } from '#/libs/database/schema/auth'
@@ -9,13 +10,12 @@ import { pemindahbukuan, simpananRiwayat, simpananSaldo } from '#/libs/database/
 import { userProfile } from '#/libs/database/schema/users'
 import { getJakartaDate } from '#/libs/date'
 import { ForbiddenError } from '#/libs/errors'
-import { allocateTransactionCode } from '#/libs/transaction'
+import { lockBalances } from '#/libs/simpananBalance'
+import { allocateTransactionCode, allocateTransactionCodes } from '#/libs/transaction'
 
 import type * as ShuModel from './model'
 import type { ShuMutation } from './utils'
 
-import { lockBalances } from '../pemindahbukuan/utils'
-import { assertActiveAccounts } from '../simpanan/utils'
 import { InvalidShuError, ShuAlreadyExistsError, ShuAlreadyTransferredError, ShuNotFoundError } from './errors'
 import { allocateShu, calculateBobot, getLabaShu } from './utils'
 
@@ -70,9 +70,11 @@ export const ShuService = {
   },
 
   async getReferensi(query: ShuModel.ReferensiGet['Query']) {
-    const laba = await getLabaShu(db, query.tahun)
-    const existing = await db.$count(shu, eq(shu.tahun, query.tahun))
-    const transferred = await db.$count(shu, and(eq(shu.tahun, query.tahun), isNotNull(shu.dialihkanAt)))
+    const [laba, existing, transferred] = await Promise.all([
+      getLabaShu(db, query.tahun),
+      db.$count(shu, eq(shu.tahun, query.tahun)),
+      db.$count(shu, and(eq(shu.tahun, query.tahun), isNotNull(shu.dialihkanAt))),
+    ])
     return {
       tahun: query.tahun,
       laba,
@@ -100,24 +102,42 @@ export const ShuService = {
         const end = sql`((${lastDate}::date + 1)::timestamp at time zone 'Asia/Jakarta')`
         // Include earlier approvals for the opening lots, but exclude next-year approvals.
         // Keep missing approval dates so calculation rejects corrupt history.
-        const mutations = await tx
-          .select()
-          .from(simpananRiwayat)
-          .where(
-            and(
-              eq(simpananRiwayat.statusApproved, 'approved'),
-              or(isNull(simpananRiwayat.approvedAt), lt(simpananRiwayat.approvedAt, end)),
+        const [mutations, transfers] = await Promise.all([
+          tx
+            .select({
+              userId: simpananRiwayat.userId,
+              jenisSimpanan: simpananRiwayat.jenisSimpanan,
+              jenisTransaksi: simpananRiwayat.jenisTransaksi,
+              jumlahSaham: simpananRiwayat.jumlahSaham,
+              nilaiTransaksi: simpananRiwayat.nilaiTransaksi,
+              approvedAt: simpananRiwayat.approvedAt,
+              kodeTransaksi: simpananRiwayat.kodeTransaksi,
+            })
+            .from(simpananRiwayat)
+            .where(
+              and(
+                eq(simpananRiwayat.statusApproved, 'approved'),
+                or(isNull(simpananRiwayat.approvedAt), lt(simpananRiwayat.approvedAt, end)),
+              ),
             ),
-          )
-        const transfers = await tx
-          .select()
-          .from(pemindahbukuan)
-          .where(
-            and(
-              eq(pemindahbukuan.statusApproved, 'approved'),
-              or(isNull(pemindahbukuan.approvedAt), lt(pemindahbukuan.approvedAt, end)),
+          tx
+            .select({
+              tipePemindahbukuan: pemindahbukuan.tipePemindahbukuan,
+              idUserSumber: pemindahbukuan.idUserSumber,
+              idUserTujuan: pemindahbukuan.idUserTujuan,
+              jumlahSaham: pemindahbukuan.jumlahSaham,
+              nominal: pemindahbukuan.nominal,
+              approvedAt: pemindahbukuan.approvedAt,
+              kodeTransaksi: pemindahbukuan.kodeTransaksi,
+            })
+            .from(pemindahbukuan)
+            .where(
+              and(
+                eq(pemindahbukuan.statusApproved, 'approved'),
+                or(isNull(pemindahbukuan.approvedAt), lt(pemindahbukuan.approvedAt, end)),
+              ),
             ),
-          )
+        ])
         const saham: ShuMutation[] = []
         const tabungan: ShuMutation[] = []
 
@@ -206,13 +226,15 @@ export const ShuService = {
         throw new InvalidShuError('Total SHU harus lebih besar dari nol')
       }
       await assertActiveAccounts(tx, [AkunId.LABARUGITAHUNBERJALAN, AkunId.SIMPANANBERJANGKA])
+      const nonZeroEntries = entries.filter((entry) => entry.jumlahShuSaham + entry.jumlahShuTabungan > 0)
       const balances = await lockBalances(
         tx,
-        entries.map((entry) => entry.idUser),
+        nonZeroEntries.map((entry) => entry.idUser),
       )
       const approvedAt = new Date()
       const tanggalTransaksi = getJakartaDate(approvedAt)
       const kodeTransaksi = await allocateTransactionCode(tx, 'shu', tanggalTransaksi)
+      const simpananCodes = await allocateTransactionCodes(tx, 'simpanan', tanggalTransaksi, nonZeroEntries.length)
       const keterangan = `Pengalihan SHU ${input.tahun}`
       const [createdJournal] = await tx
         .insert(jurnal)
@@ -229,20 +251,15 @@ export const ShuService = {
           kredit: 0,
         },
       ]
+      const riwayatRows: Array<typeof simpananRiwayat.$inferInsert> = []
+      const saldoUpdates: Array<{ userId: number; saldoTabungan: number }> = []
 
-      // Every row is processed in this one transaction; a failure rolls back the entire year.
-      for (const entry of entries) {
+      for (const [index, entry] of nonZeroEntries.entries()) {
         const nominal = entry.jumlahShuSaham + entry.jumlahShuTabungan
-        if (nominal === 0) {
-          await tx.update(shu).set({ dialihkanAt: approvedAt }).where(eq(shu.id, entry.id))
-          continue
-        }
-
         const balance = balances.get(entry.idUser)!
         const saldoSetelahTransaksi = balance.saldoTabungan + nominal
-        const kodeMutasi = await allocateTransactionCode(tx, 'simpanan', tanggalTransaksi)
-        await tx.insert(simpananRiwayat).values({
-          kodeTransaksi: kodeMutasi,
+        riwayatRows.push({
+          kodeTransaksi: simpananCodes[index]!,
           userId: entry.idUser,
           akunId: AkunId.LABARUGITAHUNBERJALAN,
           jenisTransaksi: 'setoran',
@@ -256,12 +273,7 @@ export const ShuService = {
           approvedAt,
           keterangan,
         })
-
-        await tx
-          .update(simpananSaldo)
-          .set({ saldoTabungan: saldoSetelahTransaksi })
-          .where(eq(simpananSaldo.userId, entry.idUser))
-
+        saldoUpdates.push({ userId: entry.idUser, saldoTabungan: saldoSetelahTransaksi })
         details.push({
           jurnalId: createdJournal.id,
           akunId: AkunId.SIMPANANBERJANGKA,
@@ -269,12 +281,31 @@ export const ShuService = {
           debit: 0,
           kredit: nominal,
         })
-        await tx.update(shu).set({ dialihkanAt: approvedAt }).where(eq(shu.id, entry.id))
+      }
+
+      for (let offset = 0; offset < riwayatRows.length; offset += 1000) {
+        await tx.insert(simpananRiwayat).values(riwayatRows.slice(offset, offset + 1000))
+      }
+
+      for (let offset = 0; offset < saldoUpdates.length; offset += 1000) {
+        const chunk = saldoUpdates.slice(offset, offset + 1000)
+        const values = sql.join(
+          chunk.map((row) => sql`(${row.userId}::integer, ${row.saldoTabungan}::bigint)`),
+          sql`, `,
+        )
+        await tx.execute(sql`
+          update ${simpananSaldo} as s
+          set saldo_tabungan = v.saldo_tabungan, updated_at = ${approvedAt}
+          from (values ${values}) as v(user_id, saldo_tabungan)
+          where s.user_id = v.user_id
+        `)
       }
 
       for (let offset = 0; offset < details.length; offset += 1000) {
         await tx.insert(jurnalDetail).values(details.slice(offset, offset + 1000))
       }
+
+      await tx.update(shu).set({ dialihkanAt: approvedAt }).where(eq(shu.tahun, input.tahun))
     })
   },
 }

@@ -3,19 +3,17 @@ import { and, desc, eq, gt, ilike, or, sql } from 'drizzle-orm'
 import { AkunId } from '#/libs/config'
 import { db } from '#/libs/database'
 import { pembiayaanEksternal } from '#/libs/database/schema/pembiayaan-eksternal'
+import {
+  assertExternalAccounts,
+  getExternalTransactionDate,
+  InvalidPembiayaanEksternalError,
+  recordExternalJournal,
+} from '#/libs/pembiayaanEksternal'
 import { allocateTransactionCode } from '#/libs/transaction'
 
 import type * as PembiayaanEksternalModel from './model'
 
-import { InvalidPembiayaanEksternalError } from './errors'
-import {
-  assertExternalAccounts,
-  getPembiayaanQuery,
-  getTransactionDate,
-  recordExternalJournal,
-  serializePembiayaan,
-  sisaPembiayaanExpression,
-} from './utils'
+import { getPembiayaanQuery, serializePembiayaan, sisaPembiayaanExpression } from './utils'
 
 export const PembiayaanEksternalService = {
   async getPembiayaan(query: PembiayaanEksternalModel.Get['Query']) {
@@ -34,14 +32,16 @@ export const PembiayaanEksternalService = {
       )
     }
     const condition = and(...conditions)
-    const [count] = await db
-      .select({ total: sql<number>`count(*)`.mapWith(Number) })
-      .from(getPembiayaanQuery().where(condition).as('filtered_pembiayaan_eksternal'))
-    const rows = await getPembiayaanQuery()
-      .where(condition)
-      .orderBy(desc(pembiayaanEksternal.tanggalPembiayaan), desc(pembiayaanEksternal.id))
-      .limit(query.limit)
-      .offset((query.page - 1) * query.limit)
+    const [[count], rows] = await Promise.all([
+      db
+        .select({ total: sql<number>`count(*)`.mapWith(Number) })
+        .from(getPembiayaanQuery().where(condition).as('filtered_pembiayaan_eksternal')),
+      getPembiayaanQuery()
+        .where(condition)
+        .orderBy(desc(pembiayaanEksternal.tanggalPembiayaan), desc(pembiayaanEksternal.id))
+        .limit(query.limit)
+        .offset((query.page - 1) * query.limit),
+    ])
     return {
       total: count?.total ?? 0,
       data: rows.map(serializePembiayaan),
@@ -65,7 +65,10 @@ export const PembiayaanEksternalService = {
     if (!tujuan) {
       throw new InvalidPembiayaanEksternalError('Tujuan pembiayaan wajib diisi')
     }
-    const tanggalPembiayaan = getTransactionDate(data.tanggalPembiayaan)
+    if (!Number.isSafeInteger(data.jumlahPokok + data.jumlahMargin)) {
+      throw new InvalidPembiayaanEksternalError('Total pembiayaan melebihi batas aman')
+    }
+    const tanggalPembiayaan = getExternalTransactionDate(data.tanggalPembiayaan)
     const akunId = AkunId.BANKBSI
     await db.transaction(async (tx) => {
       await assertExternalAccounts(tx, akunId, data.jumlahMargin)

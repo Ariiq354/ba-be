@@ -2,12 +2,24 @@ import { eq } from 'drizzle-orm'
 
 import type { Transaction } from '#/libs/database'
 
+import { assertActiveAccounts } from '#/libs/akun'
 import { AkunId } from '#/libs/config'
 import { jurnal, jurnalDetail } from '#/libs/database/schema/jurnal'
 import { pembiayaan } from '#/libs/database/schema/pembiayaan'
 import { getJakartaDate } from '#/libs/date'
+import { assertMember } from '#/libs/penggunaAccess'
 
-import { assertActiveAccounts, assertMember } from '../simpanan/utils'
+import { InvalidPembiayaanError } from './errors'
+
+export function calculatePembiayaanMargin(jumlahPokok: number, persenMarginTahun: number, jangkaWaktuBulan: number) {
+  const jumlahMargin = Number(
+    (2n * BigInt(jumlahPokok) * BigInt(persenMarginTahun) * BigInt(jangkaWaktuBulan) + 1200n) / 2400n,
+  )
+  if (!Number.isSafeInteger(jumlahMargin) || !Number.isSafeInteger(jumlahPokok + jumlahMargin)) {
+    throw new InvalidPembiayaanError('Nominal pembiayaan melebihi batas aman')
+  }
+  return jumlahMargin
+}
 
 export async function recordWakalahTransfer(tx: Transaction, target: typeof pembiayaan.$inferSelect, adminId: number) {
   await assertMember(tx, target.userId)

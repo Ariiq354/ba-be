@@ -7,6 +7,7 @@ import { user } from '#/libs/database/schema/auth'
 import { jurnal, jurnalDetail } from '#/libs/database/schema/jurnal'
 import { templateTransaksi } from '#/libs/database/schema/master'
 import { ItemNotFoundError } from '#/libs/errors'
+import { buildLaporanAkun, buildRingkasanLabaRugi, getMutasiBulanan, sum, sumKategori } from '#/libs/laporanKeuangan'
 
 import type * as JurnalModel from './model'
 
@@ -17,16 +18,7 @@ import {
   JurnalsNotFoundError,
   UnbalancedJurnalError,
 } from './errors'
-import {
-  buildLaporanAkun,
-  buildRingkasanLabaRugi,
-  getMutasiBulanan,
-  insertJurnal,
-  jurnalDetailSelection,
-  jurnalHeaderSelection,
-  sum,
-  sumKategori,
-} from './utils'
+import { insertJurnal, jurnalDetailSelection, jurnalHeaderSelection } from './utils'
 
 export const JurnalService = {
   async getNeraca(query: JurnalModel.NeracaGet['Query']) {
@@ -148,10 +140,19 @@ export const JurnalService = {
   },
 
   async createJurnal(userId: number, data: JurnalModel.Post['Body']) {
+    if (data.details.some((detail) => detail.debit > 0 === detail.kredit > 0)) {
+      throw new InvalidJurnalError({ reason: 'invalid_details' })
+    }
+
     const totalDebit = data.details.reduce((total, detail) => total + detail.debit, 0)
     const totalKredit = data.details.reduce((total, detail) => total + detail.kredit, 0)
 
-    if (totalDebit <= 0 || totalKredit <= 0) {
+    if (
+      !Number.isSafeInteger(totalDebit) ||
+      !Number.isSafeInteger(totalKredit) ||
+      totalDebit <= 0 ||
+      totalKredit <= 0
+    ) {
       throw new InvalidJurnalError({ reason: 'non_positive_totals' })
     }
 

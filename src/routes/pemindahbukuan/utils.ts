@@ -1,18 +1,15 @@
-import { asc, inArray } from 'drizzle-orm'
 import { alias } from 'drizzle-orm/pg-core'
 
 import type { db, Transaction } from '#/libs/database'
-import type { pemindahbukuan } from '#/libs/database/schema/simpanan'
+import type { pemindahbukuan, simpananSaldo } from '#/libs/database/schema/simpanan'
 
 import { AkunId } from '#/libs/config'
 import { akunKeuangan } from '#/libs/database/schema/akun'
 import { user } from '#/libs/database/schema/auth'
-import { simpananSaldo } from '#/libs/database/schema/simpanan'
-import { ForbiddenError } from '#/libs/errors'
+import { ForbiddenError, InsufficientBalanceError } from '#/libs/errors'
 import { getPenggunaAccessCondition } from '#/libs/penggunaAccess'
 import { getPendingSimpanan } from '#/libs/simpananBalance'
 
-import { InsufficientBalanceError } from '../simpanan/errors'
 import {
   InsufficientSharesError,
   InvalidConversionDestinationError,
@@ -55,23 +52,6 @@ export function assertTransferDestination(
   } else if (sameMember) {
     throw new InvalidTransferDestinationError()
   }
-}
-
-export async function lockBalances(tx: Transaction, userIds: number[]) {
-  // Consistent ordering also covers opposite-direction transfers and new balances.
-  const ids = [...new Set(userIds)].toSorted((a, b) => a - b)
-  for (const userId of ids) {
-    await tx.insert(simpananSaldo).values({ userId }).onConflictDoNothing()
-  }
-
-  const balances = await tx
-    .select()
-    .from(simpananSaldo)
-    .where(inArray(simpananSaldo.userId, ids))
-    .orderBy(asc(simpananSaldo.userId))
-    .for('update')
-
-  return new Map(balances.map((balance) => [balance.userId, balance]))
 }
 
 export async function assertAvailableBalance(

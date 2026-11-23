@@ -25,4 +25,9 @@ export enum AkunId {
   BIAYAMARGINPEMBIAYAAN = 66,
 }
 
+export const SYSTEM_AKUN_IDS = new Set<number>(
+  Object.values(AkunId).filter((value): value is number => typeof value === 'number'),
+)
+
 export const HARGA_NOMINAL_SAHAM = 50_000
+export const AVATAR_MAX_SIZE = 5 * 1024 * 1024

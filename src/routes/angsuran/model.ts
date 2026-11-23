@@ -2,10 +2,9 @@ import type { UnwrapModels } from 'elysia'
 
 import { t } from 'elysia'
 
+import { PAYMENT_METHODS } from '#/libs/akun'
 import { ErrorSchema, ForbiddenSchema, SuccessSchema, UnauthorizedSchema, ValidationErrorSchema } from '#/libs/errors'
-import { searchSchema } from '#/libs/schema'
-
-import { PAYMENT_METHODS } from '../simpanan/constants'
+import { positiveRupiahSchema, searchSchema } from '#/libs/schema'
 
 const databaseIdSchema = t.Integer({ minimum: 1 })
 const idParamsSchema = t.Object({ id: databaseIdSchema })
@@ -69,7 +68,7 @@ export type PendingCountGet = UnwrapModels<typeof PendingCountGet>
 export const Post = {
   Body: t.Object({
     pembiayaanId: databaseIdSchema,
-    jumlahPembayaran: t.Integer({ minimum: 1 }),
+    jumlahPembayaran: positiveRupiahSchema,
     metodePembayaran: paymentMethodSchema,
     keterangan: t.Optional(t.String()),
   }),

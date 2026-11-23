@@ -2,8 +2,8 @@ import type { UnwrapModels } from 'elysia'
 
 import { t } from 'elysia'
 
-import { ErrorSchema, ForbiddenSchema, SuccessSchema, UnauthorizedSchema } from '#/libs/errors'
-import { deleteBulkSchema, idParamsSchema, paginationSchema } from '#/libs/schema'
+import { ErrorSchema, ForbiddenSchema, SuccessSchema, UnauthorizedSchema, ValidationErrorSchema } from '#/libs/errors'
+import { deleteBulkSchema, idParamsSchema, paginationSchema, rupiahSchema } from '#/libs/schema'
 
 export const Get = {
   Query: t.Object({
@@ -34,18 +34,20 @@ export type Get = UnwrapModels<typeof Get>
 
 export const Post = {
   Body: t.Object({
-    minNominal: t.Integer({ minimum: 0 }),
-    maxNominal: t.Nullable(t.Integer({ minimum: 0 }), {
+    minNominal: rupiahSchema,
+    maxNominal: t.Nullable(rupiahSchema, {
       description: 'Null berarti tanpa batas maksimum (dan seterusnya).',
     }),
     persenMarginTahun: t.Integer({ minimum: 0 }),
     jaminan: t.UnionEnum(['TIDAK_ADA', 'ADA']),
-    biayaAkad: t.Integer({ minimum: 0 }),
+    biayaAkad: rupiahSchema,
   }),
   Response: {
     201: SuccessSchema,
+    400: ErrorSchema,
     401: UnauthorizedSchema,
     403: ForbiddenSchema,
+    422: ValidationErrorSchema,
   },
 } as const
 
@@ -53,12 +55,14 @@ export type Post = UnwrapModels<typeof Post>
 
 export const ByIdPatch = {
   Params: idParamsSchema,
-  Body: t.Partial(Post.Body),
+  Body: t.Partial(Post.Body, { minProperties: 1 }),
   Response: {
     200: SuccessSchema,
+    400: ErrorSchema,
     401: UnauthorizedSchema,
     403: ForbiddenSchema,
     404: ErrorSchema,
+    422: ValidationErrorSchema,
   },
 } as const
 
@@ -71,6 +75,7 @@ export const Delete = {
     401: UnauthorizedSchema,
     403: ForbiddenSchema,
     404: ErrorSchema,
+    422: ValidationErrorSchema,
   },
 } as const
 

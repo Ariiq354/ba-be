@@ -3,10 +3,10 @@ import type { UnwrapModels } from 'elysia'
 import { t } from 'elysia'
 
 import { ErrorSchema, ForbiddenSchema, SuccessSchema, UnauthorizedSchema, ValidationErrorSchema } from '#/libs/errors'
-import { jumlahSahamSchema, searchSchema } from '#/libs/schema'
+import { jumlahSahamSchema, positiveRupiahSchema, searchSchema } from '#/libs/schema'
 
 const databaseIdSchema = t.Integer({ minimum: 1 })
-const positiveIntegerSchema = t.Integer({ minimum: 1 })
+const positiveIntegerSchema = positiveRupiahSchema
 const idParamsSchema = t.Object({
   id: databaseIdSchema,
 })

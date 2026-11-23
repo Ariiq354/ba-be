@@ -1,8 +1,8 @@
 import type { db, Transaction } from '#/libs/database'
 
 import { getJakartaDate } from '#/libs/date'
+import { buildLaporanAkun, buildRingkasanLabaRugi, getMutasiBulanan } from '#/libs/laporanKeuangan'
 
-import { buildLaporanAkun, buildRingkasanLabaRugi, getMutasiBulanan } from '../jurnal/utils'
 import { InvalidShuApprovalDateError, InvalidShuError, InvalidShuHistoryError } from './errors'
 
 export interface ShuMutation {

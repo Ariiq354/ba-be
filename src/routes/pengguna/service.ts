@@ -1,13 +1,15 @@
 import { and, asc, desc, eq, ilike, isNull, like, or, sql } from 'drizzle-orm'
 
+import { AVATAR_MAX_SIZE } from '#/libs/config'
 import { db } from '#/libs/database'
 import { user } from '#/libs/database/schema/auth'
 import { files } from '#/libs/database/schema/files'
 import { kelompok } from '#/libs/database/schema/kelompok'
 import { userProfile } from '#/libs/database/schema/users'
 import { kecamatan, kelurahan, kota, provinsi } from '#/libs/database/schema/wilayah'
+import { getJakartaDate } from '#/libs/date'
 import { ItemNotFoundError, logUnhandledError } from '#/libs/errors'
-import { deleteFiles } from '#/libs/file'
+import { deleteFiles, verifyUploadedFile } from '#/libs/file'
 import { getPenggunaAccessCondition } from '#/libs/penggunaAccess'
 import { isUniqueViolation } from '#/libs/pgcode'
 
@@ -76,8 +78,14 @@ export const PenggunaService = {
 
     const imageAction = data.imageAction ?? 'keep'
 
-    if (imageAction === 'update' && !data.image) {
-      return new ProfileImageRequiredError()
+    if (imageAction === 'update') {
+      if (!data.image) {
+        return new ProfileImageRequiredError()
+      }
+
+      if (!data.image.startsWith('avatar/') || !(await verifyUploadedFile(data.image, AVATAR_MAX_SIZE))) {
+        return new InvalidProfileImageError()
+      }
     }
 
     const { oldImageToDelete } = await db.transaction(async (tx) => {
@@ -97,7 +105,7 @@ export const PenggunaService = {
       }
 
       const penggunaData = {
-        name: data.name,
+        name: data.name?.trim(),
         noHp: data.noHp.trim(),
         image: undefined as string | undefined,
       }
@@ -224,7 +232,7 @@ export const PenggunaService = {
           if (
             fields.some((field) => nextWilayah[field]) &&
             (!hierarchy ||
-              fields.some((field) => nextWilayah[field] !== null && nextWilayah[field] !== hierarchy[field]))
+              fields.some((field) => hierarchy[field] !== undefined && nextWilayah[field] !== hierarchy[field]))
           ) {
             throw new InvalidProfileWilayahError()
           }
@@ -290,30 +298,40 @@ export const PenggunaService = {
       )
     }
 
-    const qb = db
-      .select({
-        id: user.id,
-        name: user.name,
-        image: user.image,
-        username: user.username,
-        noHp: user.noHp,
-        role: user.role,
-        banned: user.banned,
-        banReason: user.banReason,
-        namaKelompok: kelompok.namaKelompok,
-        kodeKelompok: kelompok.kodeKelompok,
-        noAnggota: userProfile.noAnggota,
-        createdAt: user.createdAt,
-      })
-      .from(user)
-      .leftJoin(userProfile, eq(userProfile.idUser, user.id))
-      .innerJoin(kelompok, eq(kelompok.id, user.idKelompok))
-      .where(and(...conditions))
-      .orderBy(desc(user.createdAt), desc(user.id))
-
+    const whereCondition = and(...conditions)
     const offset = (query.page - 1) * query.limit
-    const total = await db.$count(qb)
-    const data = await qb.limit(query.limit).offset(offset)
+    const countQuery = query.search
+      ? db
+          .select({ id: user.id })
+          .from(user)
+          .leftJoin(userProfile, eq(userProfile.idUser, user.id))
+          .where(whereCondition)
+      : undefined
+    const [total, data] = await Promise.all([
+      countQuery ? db.$count(countQuery) : db.$count(user, whereCondition),
+      db
+        .select({
+          id: user.id,
+          name: user.name,
+          image: user.image,
+          username: user.username,
+          noHp: user.noHp,
+          role: user.role,
+          banned: user.banned,
+          banReason: user.banReason,
+          namaKelompok: kelompok.namaKelompok,
+          kodeKelompok: kelompok.kodeKelompok,
+          noAnggota: userProfile.noAnggota,
+          createdAt: user.createdAt,
+        })
+        .from(user)
+        .leftJoin(userProfile, eq(userProfile.idUser, user.id))
+        .innerJoin(kelompok, eq(kelompok.id, user.idKelompok))
+        .where(whereCondition)
+        .orderBy(desc(user.createdAt), desc(user.id))
+        .limit(query.limit)
+        .offset(offset),
+    ])
 
     return { total, data } satisfies PenggunaModel.Get['Response'][200]
   },
@@ -342,10 +360,8 @@ export const PenggunaService = {
         })
       }
 
-      const date = new Date()
-      const month = String(date.getUTCMonth() + 1).padStart(2, '0')
-      const year = String(date.getUTCFullYear()).slice(-2)
-      const period = `${month}${year}`
+      const today = getJakartaDate()
+      const period = `${today.slice(5, 7)}${today.slice(2, 4)}`
       const lockKey = `nomor-anggota:${targetPengguna.idKelompok}:${period}`
 
       await tx.execute(sql`

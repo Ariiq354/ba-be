@@ -1,5 +1,6 @@
 import { and, desc, eq, ilike, inArray, ne, or } from 'drizzle-orm'
 
+import { assertActiveAccounts } from '#/libs/akun'
 import { AkunId, HARGA_NOMINAL_SAHAM } from '#/libs/config'
 import { db } from '#/libs/database'
 import { user } from '#/libs/database/schema/auth'
@@ -7,15 +8,19 @@ import { jurnal, jurnalDetail } from '#/libs/database/schema/jurnal'
 import { saham as hargaSaham } from '#/libs/database/schema/master'
 import { pemindahbukuan, simpananSaldo } from '#/libs/database/schema/simpanan'
 import { getJakartaDate } from '#/libs/date'
-import { ForbiddenError } from '#/libs/errors'
-import { assertPenggunaAccess, getPenggunaAccessCondition } from '#/libs/penggunaAccess'
+import {
+  ForbiddenError,
+  HargaSahamNotFoundError,
+  InvalidRejectionReasonError,
+  InvalidSahamAmountError,
+} from '#/libs/errors'
+import { assertMember, assertPenggunaAccess, getPenggunaAccessCondition } from '#/libs/penggunaAccess'
 import { calculateSahamAmounts } from '#/libs/saham'
+import { lockBalances } from '#/libs/simpananBalance'
 import { allocateTransactionCode } from '#/libs/transaction'
 
 import type * as PemindahbukuanModel from './model'
 
-import { HargaSahamNotFoundError, InvalidRejectionReasonError } from '../simpanan/errors'
-import { assertActiveAccounts, assertMember } from '../simpanan/utils'
 import {
   InvalidBuybackAmountError,
   PemindahbukuanAlreadyProcessedError,
@@ -31,7 +36,6 @@ import {
   destinationAccount,
   destinationMember,
   getRequiredAccountIds,
-  lockBalances,
   sourceAccount,
   sourceMember,
 } from './utils'
@@ -64,7 +68,7 @@ export const PemindahbukuanService = {
     }
 
     if (query.userId !== undefined) {
-      await assertPenggunaAccess(db, actorId, query.userId)
+      await assertPenggunaAccess(db, actorId, query.userId, { condition: accessCondition })
       conditions.push(or(eq(pemindahbukuan.idUserSumber, query.userId), eq(pemindahbukuan.idUserTujuan, query.userId)))
     }
 
@@ -78,6 +82,7 @@ export const PemindahbukuanService = {
       conditions.push(ilike(pemindahbukuan.kodeTransaksi, `%${query.search}%`))
     }
 
+    const whereCondition = and(...conditions)
     const qb = db
       .select({
         id: pemindahbukuan.id,
@@ -111,11 +116,13 @@ export const PemindahbukuanService = {
       .innerJoin(destinationAccount, eq(destinationAccount.id, pemindahbukuan.akunIdTujuan))
       .innerJoin(creator, eq(creator.id, pemindahbukuan.createdBy))
       .leftJoin(approver, eq(approver.id, pemindahbukuan.approvedBy))
-      .where(and(...conditions))
+      .where(whereCondition)
       .orderBy(desc(pemindahbukuan.createdAt), desc(pemindahbukuan.id))
 
-    const total = await db.$count(pemindahbukuan, and(...conditions))
-    const rows = await qb.limit(query.limit).offset((query.page - 1) * query.limit)
+    const [total, rows] = await Promise.all([
+      db.$count(pemindahbukuan, whereCondition),
+      qb.limit(query.limit).offset((query.page - 1) * query.limit),
+    ])
     const data = rows.map((row) => ({
       ...row,
       approvedAt: row.approvedAt?.toISOString() ?? null,
@@ -170,11 +177,8 @@ export const PemindahbukuanService = {
         }
 
         const amounts = calculateSahamAmounts(jumlahSaham, hargaPerSaham, hargaNominalPerSaham)
-        if (
-          isBuyback &&
-          Object.values(amounts).some((amount) => !Number.isSafeInteger(amount) || amount < 0 || amount > 2_147_483_647)
-        ) {
-          throw new InvalidBuybackAmountError()
+        if (Object.values(amounts).some((amount) => !Number.isSafeInteger(amount) || amount < 0)) {
+          throw isBuyback ? new InvalidBuybackAmountError() : new InvalidSahamAmountError()
         }
         nominal = amounts.nilaiTransaksi
         agioSaham = amounts.agioSaham
@@ -309,11 +313,14 @@ export const PemindahbukuanService = {
         }
       }
 
+      const approvedAt = new Date()
+      const tanggalJurnal = getJakartaDate(approvedAt)
+
       const [createdJournal] = await tx
         .insert(jurnal)
         .values({
           kodeTransaksi: target.kodeTransaksi,
-          tanggalTransaksi: target.tanggalTransaksi,
+          tanggalTransaksi: tanggalJurnal,
           keterangan: target.keterangan,
         })
         .returning({ id: jurnal.id })
@@ -361,7 +368,7 @@ export const PemindahbukuanService = {
           statusApproved: 'approved',
           alasanPenolakan: null,
           approvedBy: adminId,
-          approvedAt: new Date(),
+          approvedAt,
         })
         .where(eq(pemindahbukuan.id, id))
     })

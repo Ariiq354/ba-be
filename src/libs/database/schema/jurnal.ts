@@ -1,4 +1,4 @@
-import { date, index, integer, snakeCase, text, timestamp } from 'drizzle-orm/pg-core'
+import { bigint, date, index, integer, snakeCase, text, timestamp } from 'drizzle-orm/pg-core'
 
 import { akunKeuangan } from './akun'
 import { user } from './auth'
@@ -33,8 +33,8 @@ export const jurnalDetail = snakeCase.table(
     userId: integer()
       .notNull()
       .references(() => user.id),
-    debit: integer().notNull().default(0),
-    kredit: integer().notNull().default(0),
+    debit: bigint({ mode: 'number' }).notNull().default(0),
+    kredit: bigint({ mode: 'number' }).notNull().default(0),
   },
   (table) => [
     index('jurnal_detail_jurnal_id_idx').on(table.jurnalId),

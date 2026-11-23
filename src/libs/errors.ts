@@ -1,9 +1,11 @@
-import { HTTPError, t } from 'elysia'
+import { ElysiaError, HTTPError, InternalServerError, t } from 'elysia'
 
 export function logUnhandledError(error: unknown) {
-  if (!(error instanceof HTTPError)) {
-    console.error('Unhandled application error:', error)
+  if (error instanceof HTTPError || (error instanceof ElysiaError && !(error instanceof InternalServerError))) {
+    return
   }
+
+  console.error('Unhandled application error:', error)
 }
 
 export class ItemNotFoundError extends HTTPError.id('ITEM_NOT_FOUND_ERROR', 404) {
@@ -39,6 +41,57 @@ export class UnauthorizedError extends HTTPError.id('UNAUTHORIZED', 401) {
 export class ForbiddenError extends HTTPError.id('FORBIDDEN', 403) {
   constructor() {
     super('Forbidden')
+  }
+}
+
+export class NotMemberError extends HTTPError.id('NOT_MEMBER_ERROR', 400) {
+  readonly userId: number
+
+  constructor({ userId }: { userId: number }) {
+    super('Pengguna belum terdaftar sebagai anggota')
+    this.userId = userId
+  }
+}
+
+export class InvalidAccountError extends HTTPError.id('INVALID_ACCOUNT_ERROR', 400) {
+  readonly akunId: number
+
+  constructor({ akunId, message = 'Akun pembayaran tidak tersedia' }: { akunId: number; message?: string }) {
+    super(message)
+    this.akunId = akunId
+  }
+}
+
+export class HargaSahamNotFoundError extends HTTPError.id('HARGA_SAHAM_NOT_FOUND_ERROR', 404) {
+  constructor() {
+    super('Harga saham belum tersedia')
+  }
+}
+
+export class InsufficientBalanceError extends HTTPError.id('INSUFFICIENT_BALANCE_ERROR', 400) {
+  constructor() {
+    super('Saldo efektif tidak mencukupi')
+  }
+}
+
+export class InvalidRejectionReasonError extends HTTPError.id('INVALID_REJECTION_REASON_ERROR', 400) {
+  constructor() {
+    super('Alasan penolakan wajib diisi')
+  }
+}
+
+export class InvalidSahamAmountError extends HTTPError.id('INVALID_SAHAM_AMOUNT_ERROR', 400) {
+  constructor() {
+    super('Nilai transaksi saham harus berupa rupiah bulat dan tidak melebihi batas nominal transaksi')
+  }
+}
+
+export class PembiayaanNotFoundError extends HTTPError.id('PEMBIAYAAN_NOT_FOUND_ERROR', 404) {
+  readonly id: number
+
+  constructor({ id }: { id: number }) {
+    super('Pembiayaan tidak ditemukan')
+    this.id = id
   }
 }
 

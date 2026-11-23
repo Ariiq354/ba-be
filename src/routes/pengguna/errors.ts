@@ -9,33 +9,6 @@ export class PenggunaAlreadyVerifiedError extends HTTPError.id('PENGGUNA_ALREADY
   }
 }
 
-export class PenggunaUnverifiedError extends HTTPError.id('PENGGUNA_UNVERIFIED_ERROR', 400) {
-  readonly penggunaId: number
-
-  constructor({ penggunaId }: { penggunaId: number }) {
-    super('Pengguna belum terverifikasi dan tidak dapat dijadikan PJ Kelompok')
-    this.penggunaId = penggunaId
-  }
-}
-
-export class PenggunaBannedError extends HTTPError.id('PENGGUNA_BANNED_ERROR', 400) {
-  readonly penggunaId: number
-
-  constructor({ penggunaId }: { penggunaId: number }) {
-    super('Pengguna yang sedang diblokir tidak dapat dijadikan PJ Kelompok')
-    this.penggunaId = penggunaId
-  }
-}
-
-export class AdminCannotBePjError extends HTTPError.id('ADMIN_CANNOT_BE_PJ_ERROR', 400) {
-  readonly penggunaId: number
-
-  constructor({ penggunaId }: { penggunaId: number }) {
-    super('Pengguna dengan role admin tidak dapat dijadikan PJ Kelompok')
-    this.penggunaId = penggunaId
-  }
-}
-
 export class ProfileImageRequiredError extends HTTPError.id('PROFILE_IMAGE_REQUIRED_ERROR', 400) {
   constructor() {
     super('Foto profil baru wajib diisi untuk tindakan update')

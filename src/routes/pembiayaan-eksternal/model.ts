@@ -3,7 +3,7 @@ import type { UnwrapModels } from 'elysia'
 import { t } from 'elysia'
 
 import { ErrorSchema, ForbiddenSchema, SuccessSchema, UnauthorizedSchema, ValidationErrorSchema } from '#/libs/errors'
-import { searchSchema } from '#/libs/schema'
+import { positiveRupiahSchema, searchSchema } from '#/libs/schema'
 
 const pembiayaanResponseSchema = t.Object({
   id: t.Integer(),
@@ -74,8 +74,8 @@ export type OptionsGet = UnwrapModels<typeof OptionsGet>
 
 export const Post = {
   Body: t.Object({
-    jumlahPokok: t.Integer({ minimum: 1 }),
-    jumlahMargin: t.Integer({ minimum: 0, default: 0 }),
+    jumlahPokok: positiveRupiahSchema,
+    jumlahMargin: t.Integer({ minimum: 0, maximum: Number.MAX_SAFE_INTEGER, default: 0 }),
     tanggalPembiayaan: t.Optional(t.String({ format: 'date' })),
     jangkaWaktuBulan: t.Integer({ minimum: 1, maximum: 1200 }),
     tujuan: t.String({ minLength: 1 }),

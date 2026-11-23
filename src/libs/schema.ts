@@ -1,5 +1,15 @@
 import { t } from 'elysia'
 
+export const rupiahSchema = t.Integer({
+  minimum: 0,
+  maximum: Number.MAX_SAFE_INTEGER,
+})
+
+export const positiveRupiahSchema = t.Integer({
+  minimum: 1,
+  maximum: Number.MAX_SAFE_INTEGER,
+})
+
 export const jumlahSahamSchema = t.Number({
   minimum: 0,
   multipleOf: 0.5,
@@ -8,7 +18,7 @@ export const jumlahSahamSchema = t.Number({
 
 export const paginationSchema = t.Object({
   page: t.Integer({ default: 1, minimum: 1 }),
-  limit: t.Integer({ default: 10, minimum: 1 }),
+  limit: t.Integer({ default: 10, minimum: 1, maximum: 100 }),
 })
 
 export const searchSchema = t.Object({

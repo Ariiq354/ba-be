@@ -19,6 +19,7 @@ export const PresignedPost = {
     }),
     400: ErrorSchema,
     401: UnauthorizedSchema,
+    429: ErrorSchema,
   },
 } as const
 

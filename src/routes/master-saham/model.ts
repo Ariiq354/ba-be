@@ -3,7 +3,7 @@ import type { UnwrapModels } from 'elysia'
 import { t } from 'elysia'
 
 import { ErrorSchema, ForbiddenSchema, SuccessSchema, UnauthorizedSchema } from '#/libs/errors'
-import { paginationSchema } from '#/libs/schema'
+import { paginationSchema, positiveRupiahSchema } from '#/libs/schema'
 
 const hargaSahamResponseSchema = t.Object({
   hargaNominal: t.Integer(),
@@ -54,7 +54,7 @@ export type RealtimeGet = UnwrapModels<typeof RealtimeGet>
 
 export const Post = {
   Body: t.Object({
-    hargaJual: t.Integer({ minimum: 1 }),
+    hargaJual: positiveRupiahSchema,
   }),
   Response: {
     201: SuccessSchema,

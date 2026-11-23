@@ -18,55 +18,56 @@ export const DashboardService = {
     const tahunAwalGrafik = 2018
     const awalGrafik = `${tahunAwalGrafik}-01-01`
 
-    const hargaTerakhir = await db
-      .select({ hargaJual: saham.hargaJual })
-      .from(saham)
-      .where(lte(saham.createdAt, sekarang))
-      .orderBy(desc(saham.createdAt), desc(saham.id))
-      .limit(2)
-
     const tahunPembiayaan = sql`extract(year from ${pembiayaan.tanggalPembiayaan})`
-    const pembiayaanTahunan = await db
-      .select({
-        tahun: tahunPembiayaan.mapWith(Number),
-        total: sql`coalesce(sum(${pembiayaan.jumlahPokok}::bigint), 0)`.mapWith(Number),
-      })
-      .from(pembiayaan)
-      .where(
-        and(
-          eq(pembiayaan.statusApproved, 'approved'),
-          gte(pembiayaan.tanggalPembiayaan, awalGrafik),
-          lte(pembiayaan.tanggalPembiayaan, tanggal),
-        ),
-      )
-      .groupBy(tahunPembiayaan)
-      .orderBy(tahunPembiayaan)
-
     const tahunTransaksi = sql`extract(year from ${jurnal.tanggalTransaksi})`
-    const labaTahunan = await db
-      .select({
-        tahun: tahunTransaksi.mapWith(Number),
-        pendapatan:
-          sql`coalesce(sum(case when ${akunKeuangan.kategori} = 'pendapatan' then ${jurnalDetail.kredit}::bigint - ${jurnalDetail.debit}::bigint else 0 end), 0)`.mapWith(
-            Number,
+
+    const [hargaTerakhir, pembiayaanTahunan, labaTahunan] = await Promise.all([
+      db
+        .select({ hargaJual: saham.hargaJual })
+        .from(saham)
+        .where(lte(saham.createdAt, sekarang))
+        .orderBy(desc(saham.createdAt), desc(saham.id))
+        .limit(2),
+      db
+        .select({
+          tahun: tahunPembiayaan.mapWith(Number),
+          total: sql`coalesce(sum(${pembiayaan.jumlahPokok}::bigint), 0)`.mapWith(Number),
+        })
+        .from(pembiayaan)
+        .where(
+          and(
+            eq(pembiayaan.statusApproved, 'approved'),
+            gte(pembiayaan.tanggalPembiayaan, awalGrafik),
+            lte(pembiayaan.tanggalPembiayaan, tanggal),
           ),
-        biaya:
-          sql`coalesce(sum(case when ${akunKeuangan.kategori} = 'biaya' then ${jurnalDetail.debit}::bigint - ${jurnalDetail.kredit}::bigint else 0 end), 0)`.mapWith(
-            Number,
+        )
+        .groupBy(tahunPembiayaan)
+        .orderBy(tahunPembiayaan),
+      db
+        .select({
+          tahun: tahunTransaksi.mapWith(Number),
+          pendapatan:
+            sql`coalesce(sum(case when ${akunKeuangan.kategori} = 'pendapatan' then ${jurnalDetail.kredit}::bigint - ${jurnalDetail.debit}::bigint else 0 end), 0)`.mapWith(
+              Number,
+            ),
+          biaya:
+            sql`coalesce(sum(case when ${akunKeuangan.kategori} = 'biaya' then ${jurnalDetail.debit}::bigint - ${jurnalDetail.kredit}::bigint else 0 end), 0)`.mapWith(
+              Number,
+            ),
+        })
+        .from(jurnalDetail)
+        .innerJoin(jurnal, eq(jurnal.id, jurnalDetail.jurnalId))
+        .innerJoin(akunKeuangan, eq(akunKeuangan.id, jurnalDetail.akunId))
+        .where(
+          and(
+            gte(jurnal.tanggalTransaksi, awalGrafik),
+            lte(jurnal.tanggalTransaksi, tanggal),
+            inArray(akunKeuangan.kategori, ['pendapatan', 'biaya']),
           ),
-      })
-      .from(jurnalDetail)
-      .innerJoin(jurnal, eq(jurnal.id, jurnalDetail.jurnalId))
-      .innerJoin(akunKeuangan, eq(akunKeuangan.id, jurnalDetail.akunId))
-      .where(
-        and(
-          gte(jurnal.tanggalTransaksi, awalGrafik),
-          lte(jurnal.tanggalTransaksi, tanggal),
-          inArray(akunKeuangan.kategori, ['pendapatan', 'biaya']),
-        ),
-      )
-      .groupBy(tahunTransaksi)
-      .orderBy(tahunTransaksi)
+        )
+        .groupBy(tahunTransaksi)
+        .orderBy(tahunTransaksi),
+    ])
 
     const pembiayaanPerTahun = new Map(pembiayaanTahunan.map((row) => [row.tahun, row]))
     const grafikPembiayaanTahunan = Array.from({ length: tahun - tahunAwalGrafik + 1 }, (_, index) => {

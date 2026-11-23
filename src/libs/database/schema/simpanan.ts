@@ -1,5 +1,5 @@
 import { sql } from 'drizzle-orm'
-import { check, date, index, integer, numeric, pgEnum, snakeCase, text, timestamp } from 'drizzle-orm/pg-core'
+import { bigint, check, date, index, integer, numeric, pgEnum, snakeCase, text, timestamp } from 'drizzle-orm/pg-core'
 
 import { akunKeuangan } from './akun'
 import { user } from './auth'
@@ -15,16 +15,23 @@ export const jenisPemindahbukuanEnum = pgEnum('jenis_pemindahbukuan', [
 ])
 export const jenisSimpananEnum = pgEnum('jenis_simpanan', ['tabungan', 'saham'])
 
-export const simpananSaldo = snakeCase.table('simpanan_saldo', {
-  id: integer().primaryKey().generatedByDefaultAsIdentity(),
-  userId: integer()
-    .notNull()
-    .references(() => user.id, { onDelete: 'cascade' })
-    .unique(),
-  saldoTabungan: integer().notNull().default(0),
-  jumlahSaham: numeric({ precision: 11, scale: 1, mode: 'number' }).notNull().default(0),
-  ...createdUpdated,
-})
+export const simpananSaldo = snakeCase.table(
+  'simpanan_saldo',
+  {
+    id: integer().primaryKey().generatedByDefaultAsIdentity(),
+    userId: integer()
+      .notNull()
+      .references(() => user.id, { onDelete: 'cascade' })
+      .unique(),
+    saldoTabungan: bigint({ mode: 'number' }).notNull().default(0),
+    jumlahSaham: numeric({ precision: 11, scale: 1, mode: 'number' }).notNull().default(0),
+    ...createdUpdated,
+  },
+  (table) => [
+    check('simpanan_saldo_tabungan_check', sql`${table.saldoTabungan} >= 0`),
+    check('simpanan_saldo_saham_check', sql`${table.jumlahSaham} >= 0`),
+  ],
+)
 
 export const simpananRiwayat = snakeCase.table(
   'simpanan_riwayat',
@@ -39,12 +46,12 @@ export const simpananRiwayat = snakeCase.table(
       .references(() => akunKeuangan.id),
     jenisTransaksi: jenisTransaksiEnum().notNull(),
     jenisSimpanan: jenisSimpananEnum().notNull(),
-    nilaiTransaksi: integer().notNull(),
+    nilaiTransaksi: bigint({ mode: 'number' }).notNull(),
     jumlahSaham: numeric({ precision: 11, scale: 1, mode: 'number' }).notNull().default(0),
-    hargaPerSaham: integer().notNull().default(0),
-    hargaNominalPerSaham: integer().notNull().default(0),
-    agioSaham: integer().notNull().default(0),
-    saldoSetelahTransaksi: integer(),
+    hargaPerSaham: bigint({ mode: 'number' }).notNull().default(0),
+    hargaNominalPerSaham: bigint({ mode: 'number' }).notNull().default(0),
+    agioSaham: bigint({ mode: 'number' }).notNull().default(0),
+    saldoSetelahTransaksi: bigint({ mode: 'number' }),
     jumlahSahamSetelahTransaksi: numeric({ precision: 11, scale: 1, mode: 'number' }),
     tanggalTransaksi: date().notNull(),
     statusApproved: approvedStatusEnum().notNull().default('pending'),
@@ -61,6 +68,8 @@ export const simpananRiwayat = snakeCase.table(
     index('simpanan_riwayat_user_id_idx').on(table.userId),
     index('simpanan_riwayat_akun_id_idx').on(table.akunId),
     index('simpanan_riwayat_tanggal_transaksi_idx').on(table.tanggalTransaksi),
+    index('simpanan_riwayat_status_approved_idx').on(table.statusApproved),
+    index('simpanan_riwayat_user_status_idx').on(table.userId, table.statusApproved),
   ],
 )
 
@@ -79,11 +88,11 @@ export const pemindahbukuan = snakeCase.table(
     akunIdTujuan: integer()
       .notNull()
       .references(() => akunKeuangan.id),
-    nominal: integer().notNull(),
+    nominal: bigint({ mode: 'number' }).notNull(),
     jumlahSaham: numeric({ precision: 11, scale: 1, mode: 'number' }).notNull().default(0),
-    hargaPerSaham: integer().notNull().default(0),
-    hargaNominalPerSaham: integer().notNull().default(0),
-    agioSaham: integer().notNull().default(0),
+    hargaPerSaham: bigint({ mode: 'number' }).notNull().default(0),
+    hargaNominalPerSaham: bigint({ mode: 'number' }).notNull().default(0),
+    agioSaham: bigint({ mode: 'number' }).notNull().default(0),
     tipePemindahbukuan: jenisPemindahbukuanEnum().notNull(),
     tanggalTransaksi: date().notNull(),
     statusApproved: approvedStatusEnum().notNull().default('pending'),
@@ -104,5 +113,7 @@ export const pemindahbukuan = snakeCase.table(
     index('pemindahbukuan_user_sumber_idx').on(table.idUserSumber),
     index('pemindahbukuan_user_tujuan_idx').on(table.idUserTujuan),
     index('pemindahbukuan_tanggal_transaksi_idx').on(table.tanggalTransaksi),
+    index('pemindahbukuan_status_approved_idx').on(table.statusApproved),
+    index('pemindahbukuan_user_sumber_status_idx').on(table.idUserSumber, table.statusApproved),
   ],
 )

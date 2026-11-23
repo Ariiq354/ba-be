@@ -1,14 +1,5 @@
 import { HTTPError } from 'elysia'
 
-export class PembiayaanNotFoundError extends HTTPError.id('PEMBIAYAAN_NOT_FOUND_ERROR', 404) {
-  readonly id: number
-
-  constructor({ id }: { id: number }) {
-    super('Pembiayaan tidak ditemukan')
-    this.id = id
-  }
-}
-
 export class PembiayaanAlreadyProcessedError extends HTTPError.id('PEMBIAYAAN_ALREADY_PROCESSED_ERROR', 409) {
   readonly id: number
 

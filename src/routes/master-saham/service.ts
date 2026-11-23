@@ -1,4 +1,4 @@
-import { desc, eq, lte, sql } from 'drizzle-orm'
+import { and, desc, eq, gte, inArray, lte, or, sql } from 'drizzle-orm'
 
 import { AkunId, HARGA_NOMINAL_SAHAM } from '#/libs/config'
 import { db } from '#/libs/database'
@@ -8,10 +8,9 @@ import { jurnal, jurnalDetail } from '#/libs/database/schema/jurnal'
 import { saham as hargaSaham } from '#/libs/database/schema/master'
 import { simpananSaldo } from '#/libs/database/schema/simpanan'
 import { getJakartaDate } from '#/libs/date'
+import { HargaSahamNotFoundError } from '#/libs/errors'
 
 import type * as MasterSahamModel from './model'
-
-import { HargaSahamNotFoundError } from './errors'
 
 export const MasterSahamService = {
   async createHargaSaham(userId: number, data: MasterSahamModel.Post['Body']) {
@@ -70,7 +69,15 @@ export const MasterSahamService = {
       .from(jurnalDetail)
       .innerJoin(jurnal, eq(jurnal.id, jurnalDetail.jurnalId))
       .innerJoin(akunKeuangan, eq(akunKeuangan.id, jurnalDetail.akunId))
-      .where(lte(jurnal.tanggalTransaksi, tanggal))
+      .where(
+        and(
+          lte(jurnal.tanggalTransaksi, tanggal),
+          or(
+            inArray(jurnalDetail.akunId, [AkunId.AGIOSAHAM, AkunId.LABADITAHAN]),
+            and(inArray(akunKeuangan.kategori, ['pendapatan', 'biaya']), gte(jurnal.tanggalTransaksi, awalTahun)),
+          ),
+        ),
+      )
 
     const modalNominal = jumlahSaham * HARGA_NOMINAL_SAHAM
     // Keep the legacy formula's 10% share of current-year profit for this estimate only.
@@ -96,8 +103,7 @@ export const MasterSahamService = {
       .orderBy(desc(hargaSaham.createdAt), desc(hargaSaham.id))
 
     const offset = (query.page - 1) * query.limit
-    const total = await db.$count(hargaSaham)
-    const rows = await hargaSahamQuery.limit(query.limit).offset(offset)
+    const [total, rows] = await Promise.all([db.$count(hargaSaham), hargaSahamQuery.limit(query.limit).offset(offset)])
     const data = rows.map((row) => ({
       ...row,
       hargaNominal: HARGA_NOMINAL_SAHAM,

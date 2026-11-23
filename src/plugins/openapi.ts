@@ -54,21 +54,31 @@ export const OpenApiPlugin = (app: Elysia) =>
         const username = process.env.DOCS_USERNAME
         const password = process.env.DOCS_PASSWORD
 
-        if (username && password) {
-          const authHeader = headers.authorization
+        if (!username || !password) {
+          if (process.env.NODE_ENV === 'production') {
+            return problem(404, { type: 'NOT_FOUND', code: 'NOT_FOUND', detail: 'Not Found' })
+          }
+          return
+        }
 
-          if (authHeader && authHeader.startsWith('Basic ')) {
-            const credentials = Buffer.from(authHeader.slice(6), 'base64').toString('utf-8')
-            const [reqUser, reqPass] = credentials.split(':')
+        const authHeader = headers.authorization
+
+        if (authHeader && authHeader.startsWith('Basic ')) {
+          const credentials = Buffer.from(authHeader.slice(6), 'base64').toString('utf-8')
+          const separatorIndex = credentials.indexOf(':')
+
+          if (separatorIndex !== -1) {
+            const reqUser = credentials.slice(0, separatorIndex)
+            const reqPass = credentials.slice(separatorIndex + 1)
 
             if (reqUser && reqPass && safeCompare(reqUser, username) && safeCompare(reqPass, password)) {
               return
             }
           }
-
-          set.headers['www-authenticate'] = 'Basic realm="API Documentation"'
-          return problem(401, { type: 'UNAUTHORIZED', code: 'UNAUTHORIZED', detail: 'Unauthorized' })
         }
+
+        set.headers['www-authenticate'] = 'Basic realm="API Documentation"'
+        return problem(401, { type: 'UNAUTHORIZED', code: 'UNAUTHORIZED', detail: 'Unauthorized' })
       }
     })
     .use(

@@ -1,4 +1,4 @@
-import { boolean, index, integer, pgEnum, snakeCase, text, timestamp } from 'drizzle-orm/pg-core'
+import { bigint, boolean, index, integer, pgEnum, snakeCase, text, timestamp } from 'drizzle-orm/pg-core'
 
 import { akunKeuangan } from './akun'
 import { user } from './auth'
@@ -8,8 +8,8 @@ export const jaminanEnum = pgEnum('jaminan', ['TIDAK_ADA', 'ADA'])
 
 export const saham = snakeCase.table('saham', {
   id: integer().primaryKey().generatedByDefaultAsIdentity(),
-  hargaNominal: integer().notNull(),
-  hargaJual: integer().notNull(),
+  hargaNominal: bigint({ mode: 'number' }).notNull(),
+  hargaJual: bigint({ mode: 'number' }).notNull(),
   updatedBy: integer()
     .notNull()
     .references(() => user.id),
@@ -18,11 +18,11 @@ export const saham = snakeCase.table('saham', {
 
 export const margin = snakeCase.table('margin', {
   id: integer().primaryKey().generatedByDefaultAsIdentity(),
-  minNominal: integer().notNull(),
-  maxNominal: integer(),
+  minNominal: bigint({ mode: 'number' }).notNull(),
+  maxNominal: bigint({ mode: 'number' }),
   persenMarginTahun: integer().notNull(),
   jaminan: jaminanEnum().notNull(),
-  biayaAkad: integer().notNull(),
+  biayaAkad: bigint({ mode: 'number' }).notNull(),
   ...createdUpdated,
 })
 

@@ -20,3 +20,9 @@ export class UnsupportedFileTypeError extends HTTPError.id('UNSUPPORTED_FILE_TYP
     super('Tipe file tidak didukung')
   }
 }
+
+export class TooManyPresignedRequestsError extends HTTPError.id('TOO_MANY_PRESIGNED_REQUESTS_ERROR', 429) {
+  constructor() {
+    super('Terlalu banyak permintaan unggah foto profil. Silakan coba beberapa saat lagi')
+  }
+}

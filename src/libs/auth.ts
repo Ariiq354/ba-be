@@ -1,15 +1,18 @@
 import { drizzleAdapter } from '@better-auth/drizzle-adapter/relations-v2'
 import { expo } from '@better-auth/expo'
 import { betterAuth } from 'better-auth'
-import { createAuthMiddleware, isAPIError } from 'better-auth/api'
+import { APIError, createAuthMiddleware, isAPIError } from 'better-auth/api'
 import { hashPassword } from 'better-auth/crypto'
 import { admin as adminPlugins, openAPI, username } from 'better-auth/plugins'
 import { defaultRoles, userAc } from 'better-auth/plugins/admin/access'
+import { and, eq, like } from 'drizzle-orm'
 
-import { FRONTEND_ORIGINS } from './config'
+import { AVATAR_MAX_SIZE, FRONTEND_ORIGINS } from './config'
 import { db } from './database'
 import { relations } from './database/relations'
 import * as schema from './database/schema/auth'
+import { files } from './database/schema/files'
+import { verifyUploadedFile } from './file'
 import { isLegacyPasswordHash, verifyPassword } from './password'
 
 const roles = {
@@ -29,14 +32,46 @@ export const auth = betterAuth({
   databaseHooks: {
     user: {
       create: {
-        before: async (user) => ({
-          data: {
-            ...user,
-            banned: true,
-            banReason: 'Pengguna belum terverifikasi',
-            banExpires: null,
-          },
-        }),
+        before: async (user) => {
+          const image = user.image?.trim()
+          if (!image) {
+            throw APIError.from('BAD_REQUEST', {
+              code: 'AVATAR_REQUIRED',
+              message: 'Foto profil wajib diisi',
+            })
+          }
+
+          const [pendingImage] = await db
+            .select({ publicId: files.publicId })
+            .from(files)
+            .where(and(eq(files.publicId, image), eq(files.status, 'pending'), like(files.publicId, 'avatar/%')))
+
+          if (!pendingImage || !(await verifyUploadedFile(pendingImage.publicId, AVATAR_MAX_SIZE))) {
+            throw APIError.from('BAD_REQUEST', {
+              code: 'INVALID_PROFILE_IMAGE',
+              message: 'File foto profil tidak valid atau sudah digunakan',
+            })
+          }
+
+          return {
+            data: {
+              ...user,
+              image: pendingImage.publicId,
+              banned: true,
+              banReason: 'Pengguna belum terverifikasi',
+              banExpires: null,
+            },
+          }
+        },
+        after: async (createdUser) => {
+          if (!createdUser.image) return
+          await db
+            .update(files)
+            .set({ status: 'success' })
+            .where(
+              and(eq(files.publicId, createdUser.image), eq(files.status, 'pending'), like(files.publicId, 'avatar/%')),
+            )
+        },
       },
     },
   },

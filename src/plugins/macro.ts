@@ -27,6 +27,9 @@ export const AuthMacro = new Elysia({ name: 'AuthMacro' }).macro({
     async derive({ request: { headers } }) {
       const session = await auth.api.getSession({
         headers,
+        query: {
+          disableCookieCache: true,
+        },
       })
 
       if (!session) {

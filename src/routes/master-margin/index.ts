@@ -1,4 +1,4 @@
-import Elysia, { HTTPError, status } from 'elysia'
+import Elysia, { status } from 'elysia'
 
 import { AuthMacro } from '#/plugins/macro'
 
@@ -40,8 +40,7 @@ export const MasterMarginRoutes = new Elysia({
       response: MasterMarginModel.ByIdPatch.Response,
     },
     async ({ params, body }) => {
-      const result = await MasterMarginService.updateMargin(params.id, body)
-      if (result instanceof HTTPError) return result
+      await MasterMarginService.updateMargin(params.id, body)
       return status(200, { message: 'Success' })
     },
   )
@@ -53,8 +52,7 @@ export const MasterMarginRoutes = new Elysia({
       response: MasterMarginModel.Delete.Response,
     },
     async ({ body }) => {
-      const result = await MasterMarginService.deleteMargin(body.ids)
-      if (result instanceof HTTPError) return result
+      await MasterMarginService.deleteMargin(body.ids)
       return status(200, { message: 'Success' })
     },
   )

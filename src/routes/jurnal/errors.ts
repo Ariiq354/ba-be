@@ -1,7 +1,6 @@
 import { HTTPError } from 'elysia'
 
 const invalidJurnalMessages = {
-  invalid_date: 'Format tanggal transaksi tidak valid',
   invalid_details: 'Detail jurnal tidak valid',
   non_positive_totals: 'Total debit dan kredit harus lebih dari 0',
 } as const
@@ -61,12 +60,6 @@ export class JurnalsNotFoundError extends HTTPError.id('JURNAL_NOT_FOUND_ERROR',
   constructor({ ids }: { ids: number[] }) {
     super(`Jurnal dengan ID '${ids.join(', ')}' tidak ditemukan`)
     this.ids = ids
-  }
-}
-
-export class InvalidJurnalIdsError extends HTTPError.id('INVALID_JURNAL_ERROR', 400) {
-  constructor() {
-    super('Minimal satu ID jurnal harus diberikan')
   }
 }
 

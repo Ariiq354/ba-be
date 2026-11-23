@@ -5,13 +5,17 @@ import { AkunId } from '#/libs/config'
 import { db } from '#/libs/database'
 import { user } from '#/libs/database/schema/auth'
 import { angsuranEksternal, pembiayaanEksternal } from '#/libs/database/schema/pembiayaan-eksternal'
+import { roundProportion } from '#/libs/math'
+import {
+  assertExternalAccounts,
+  getExternalTransactionDate,
+  PembiayaanEksternalNotFoundError,
+  recordExternalJournal,
+} from '#/libs/pembiayaanEksternal'
 import { allocateTransactionCode } from '#/libs/transaction'
 
 import type * as AngsuranEksternalModel from './model'
 
-import { roundProportion } from '../angsuran/utils'
-import { PembiayaanEksternalNotFoundError } from '../pembiayaan-eksternal/errors'
-import { assertExternalAccounts, getTransactionDate, recordExternalJournal } from '../pembiayaan-eksternal/utils'
 import { AngsuranEksternalExceedsRemainingError, InvalidAngsuranEksternalError } from './errors'
 
 const creator = alias(user, 'external_payment_creator')
@@ -31,34 +35,36 @@ export const AngsuranEksternalService = {
       )
     }
     const condition = and(...conditions)
-    const total = await db.$count(
+    const [total, rows] = await Promise.all([
+      db.$count(
+        db
+          .select({ id: angsuranEksternal.id })
+          .from(angsuranEksternal)
+          .innerJoin(pembiayaanEksternal, eq(pembiayaanEksternal.id, angsuranEksternal.pembiayaanEksternalId))
+          .where(condition),
+      ),
       db
-        .select({ id: angsuranEksternal.id })
+        .select({
+          id: angsuranEksternal.id,
+          pembiayaanEksternalId: angsuranEksternal.pembiayaanEksternalId,
+          kodePembiayaan: pembiayaanEksternal.kodeTransaksi,
+          kodeTransaksi: angsuranEksternal.kodeTransaksi,
+          tanggalTransaksi: angsuranEksternal.tanggalTransaksi,
+          jumlahPembayaran: angsuranEksternal.jumlahPembayaran,
+          jumlahMargin: angsuranEksternal.jumlahMargin,
+          keterangan: angsuranEksternal.keterangan,
+          createdBy: angsuranEksternal.createdBy,
+          creatorName: creator.name,
+          createdAt: angsuranEksternal.createdAt,
+        })
         .from(angsuranEksternal)
         .innerJoin(pembiayaanEksternal, eq(pembiayaanEksternal.id, angsuranEksternal.pembiayaanEksternalId))
-        .where(condition),
-    )
-    const rows = await db
-      .select({
-        id: angsuranEksternal.id,
-        pembiayaanEksternalId: angsuranEksternal.pembiayaanEksternalId,
-        kodePembiayaan: pembiayaanEksternal.kodeTransaksi,
-        kodeTransaksi: angsuranEksternal.kodeTransaksi,
-        tanggalTransaksi: angsuranEksternal.tanggalTransaksi,
-        jumlahPembayaran: angsuranEksternal.jumlahPembayaran,
-        jumlahMargin: angsuranEksternal.jumlahMargin,
-        keterangan: angsuranEksternal.keterangan,
-        createdBy: angsuranEksternal.createdBy,
-        creatorName: creator.name,
-        createdAt: angsuranEksternal.createdAt,
-      })
-      .from(angsuranEksternal)
-      .innerJoin(pembiayaanEksternal, eq(pembiayaanEksternal.id, angsuranEksternal.pembiayaanEksternalId))
-      .innerJoin(creator, eq(creator.id, angsuranEksternal.createdBy))
-      .where(condition)
-      .orderBy(desc(angsuranEksternal.tanggalTransaksi), desc(angsuranEksternal.id))
-      .limit(query.limit)
-      .offset((query.page - 1) * query.limit)
+        .innerJoin(creator, eq(creator.id, angsuranEksternal.createdBy))
+        .where(condition)
+        .orderBy(desc(angsuranEksternal.tanggalTransaksi), desc(angsuranEksternal.id))
+        .limit(query.limit)
+        .offset((query.page - 1) * query.limit),
+    ])
     const data: AngsuranEksternalModel.Get['Response'][200]['data'] = rows.map((row) => ({
       ...row,
       jumlahPokok: row.jumlahPembayaran - row.jumlahMargin,
@@ -68,7 +74,7 @@ export const AngsuranEksternalService = {
   },
 
   async createAngsuran(adminId: number, data: AngsuranEksternalModel.Post['Body']) {
-    const tanggalTransaksi = getTransactionDate(data.tanggalTransaksi)
+    const tanggalTransaksi = getExternalTransactionDate(data.tanggalTransaksi)
     const akunId = AkunId.BANKBSI
     await db.transaction(async (tx) => {
       // Lock the contract before checking balances so concurrent payments cannot overpay it.
