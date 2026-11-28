@@ -39,6 +39,7 @@
   },
   "sortTailwindcss": false,
   "ignorePatterns": [
+    "**/.agents/**",
     "**/node_modules/**",
     "**/dist/**",
     "**/build/**",
