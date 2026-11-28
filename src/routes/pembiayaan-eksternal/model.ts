@@ -81,7 +81,7 @@ export type OptionsGet = UnwrapModels<typeof OptionsGet>
 export const Post = {
   Body: t.Object({
     jumlahPokok: positiveRupiahSchema,
-    jumlahMargin: { ...rupiahSchema, default: 0 },
+    jumlahMargin: t.With(rupiahSchema, { default: 0 }),
     tanggalPembiayaan: t.Optional(tanggalIsoSchema),
     jangkaWaktuBulan: t.Integer({ minimum: 1, maximum: MAX_TENOR_BULAN }),
     tujuan: t.String({ minLength: 1, maxLength: 500 }),

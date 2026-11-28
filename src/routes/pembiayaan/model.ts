@@ -130,10 +130,11 @@ export const SimulasiMarginPost = {
   Body: t.Object({
     jumlahPokok: t.Optional(positiveRupiahSchema),
     jangkaWaktuBulan: t.Optional(tenorSchema),
-    persenMarginTahun: t.Optional({
-      ...marginPercentSchema,
-      description: 'Persen margin tahunan manual. Jika tidak dikirim, menggunakan master margin.',
-    }),
+    persenMarginTahun: t.Optional(
+      t.With(marginPercentSchema, {
+        description: 'Persen margin tahunan manual. Jika tidak dikirim, menggunakan master margin.',
+      }),
+    ),
   }),
   Response: {
     200: t.Object({
@@ -148,19 +149,21 @@ export type SimulasiMarginPost = UnwrapModels<typeof SimulasiMarginPost>
 
 export const Post = {
   Body: t.Object({
-    userId: t.Optional({
-      ...databaseIdSchema,
-      description:
-        'Pemilik pembiayaan. Default pengguna login. Pengajuan untuk anggota lain dibatasi peran dan kelompok PJ.',
-    }),
+    userId: t.Optional(
+      t.With(databaseIdSchema, {
+        description:
+          'Pemilik pembiayaan. Default pengguna login. Pengajuan untuk anggota lain dibatasi peran dan kelompok PJ.',
+      }),
+    ),
     jumlahPokok: positiveRupiahSchema,
     jangkaWaktuBulan: tenorSchema,
     tujuan: t.String({ minLength: 1, maxLength: 500 }),
     metodePembayaran: paymentMethodSchema,
-    persenMarginTahun: t.Optional({
-      ...marginPercentSchema,
-      description: 'Override khusus admin berupa bilangan bulat. Jika tidak dikirim, menggunakan master margin.',
-    }),
+    persenMarginTahun: t.Optional(
+      t.With(marginPercentSchema, {
+        description: 'Override khusus admin berupa bilangan bulat. Jika tidak dikirim, menggunakan master margin.',
+      }),
+    ),
   }),
   Response: { 201: SuccessSchema, ...errorResponses },
 } as const

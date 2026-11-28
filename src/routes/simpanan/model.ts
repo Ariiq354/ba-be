@@ -21,11 +21,12 @@ import {
 import { SHARE_PAYMENT_METHODS } from './constants'
 
 const mutasiPaymentMethodSchema = t.UnionEnum([...PAYMENT_METHODS, 'SHU'])
-const targetUserSchema = t.Optional({
-  ...databaseIdSchema,
-  description:
-    'Pemilik simpanan. Jika tidak dikirim, menggunakan pengguna yang login. Hanya admin atau PJ kelompok tujuan yang dapat mengajukan untuk pengguna lain.',
-})
+const targetUserSchema = t.Optional(
+  t.With(databaseIdSchema, {
+    description:
+      'Pemilik simpanan. Jika tidak dikirim, menggunakan pengguna yang login. Hanya admin atau PJ kelompok tujuan yang dapat mengajukan untuk pengguna lain.',
+  }),
+)
 
 const mutasiResponseSchema = t.Object({
   id: t.Integer(),
@@ -55,11 +56,12 @@ const mutasiResponseSchema = t.Object({
 
 export const SaldoGet = {
   Query: t.Object({
-    userId: t.Optional({
-      ...databaseIdSchema,
-      description:
-        'Anggota pemilik saldo. Jika tidak dikirim, menggunakan pengguna yang login. Akses anggota lain dibatasi berdasarkan peran dan kelompok PJ.',
-    }),
+    userId: t.Optional(
+      t.With(databaseIdSchema, {
+        description:
+          'Anggota pemilik saldo. Jika tidak dikirim, menggunakan pengguna yang login. Akses anggota lain dibatasi berdasarkan peran dan kelompok PJ.',
+      }),
+    ),
   }),
 
   Response: {

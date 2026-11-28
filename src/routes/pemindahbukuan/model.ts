@@ -18,11 +18,12 @@ import {
 } from '#/libs/schema'
 
 const transferProperties = {
-  idUserSumber: t.Optional({
-    ...databaseIdSchema,
-    description:
-      'Anggota sumber. Jika tidak dikirim, menggunakan pengguna yang login. Admin atau PJ dapat mengajukan untuk anggota dalam cakupan aksesnya.',
-  }),
+  idUserSumber: t.Optional(
+    t.With(databaseIdSchema, {
+      description:
+        'Anggota sumber. Jika tidak dikirim, menggunakan pengguna yang login. Admin atau PJ dapat mengajukan untuk anggota dalam cakupan aksesnya.',
+    }),
+  ),
   idUserTujuan: databaseIdSchema,
   keterangan: keteranganSchema,
 }
@@ -110,10 +111,9 @@ export const Post = {
     t.Object({
       ...transferProperties,
       tipePemindahbukuan: t.Literal('tabungan_ke_saham'),
-      idUserTujuan: {
-        ...databaseIdSchema,
+      idUserTujuan: t.With(databaseIdSchema, {
         description: 'Harus sama dengan anggota sumber. Konversi tabungan ke saham hanya untuk anggota yang sama.',
-      },
+      }),
       jumlahSaham: positiveIntegerSahamSchema,
     }),
     t.Object(
