@@ -3,17 +3,20 @@ import type { UnwrapModels } from 'elysia'
 import { t } from 'elysia'
 
 import { ErrorSchema, ForbiddenSchema, SuccessSchema, UnauthorizedSchema, ValidationErrorSchema } from '#/libs/errors'
-import { databaseIdSchema, positiveRupiahSchema } from '#/libs/schema'
+import { databaseIdSchema, PG_INT4_MAX, positiveRupiahSchema } from '#/libs/schema'
 
 const tahunSchema = t.Integer({ minimum: 1, maximum: 9999 })
 
 export const Get = {
   Query: t.Object({
     tahun: tahunSchema,
-    userId: t.Optional({
-      ...databaseIdSchema,
-      description: 'Default pengguna login. Hanya admin yang dapat memilih pengguna lain.',
-    }),
+    userId: t.Optional(
+      t.Integer({
+        minimum: 1,
+        maximum: PG_INT4_MAX,
+        description: 'Default pengguna login. Hanya admin yang dapat memilih pengguna lain.',
+      }),
+    ),
   }),
   Response: {
     200: t.Object({
