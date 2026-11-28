@@ -25,7 +25,7 @@ export const WilayahService = {
         kabupatenKota: kabupatenKota.kota,
       })
       .from(kabupatenKota)
-      .where(eq(kabupatenKota.idProvinsi, query.idProvinsi))
+      .where(eq(kabupatenKota.idProvinsi, query.idProvinsi.trim()))
       .orderBy(asc(kabupatenKota.kota))
 
     return { data } satisfies WilayahModel.KabupatenKotaGet['Response'][200]
@@ -38,7 +38,7 @@ export const WilayahService = {
         kecamatan: kecamatan.kecamatan,
       })
       .from(kecamatan)
-      .where(eq(kecamatan.idKota, query.idKabupatenKota))
+      .where(eq(kecamatan.idKota, query.idKabupatenKota.trim()))
       .orderBy(asc(kecamatan.kecamatan))
 
     return { data } satisfies WilayahModel.KecamatanGet['Response'][200]
@@ -51,7 +51,7 @@ export const WilayahService = {
         desaKelurahan: desaKelurahan.kelurahan,
       })
       .from(desaKelurahan)
-      .where(eq(desaKelurahan.idKecamatan, query.idKecamatan))
+      .where(eq(desaKelurahan.idKecamatan, query.idKecamatan.trim()))
       .orderBy(asc(desaKelurahan.kelurahan))
 
     return { data } satisfies WilayahModel.DesaKelurahanGet['Response'][200]

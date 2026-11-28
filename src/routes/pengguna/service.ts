@@ -1,7 +1,7 @@
-import { and, asc, desc, eq, ilike, isNull, like, or, sql } from 'drizzle-orm'
+import { and, asc, desc, eq, ilike, isNotNull, isNull, like, ne, notExists, or, sql } from 'drizzle-orm'
 
 import { AVATAR_MAX_SIZE } from '#/libs/config'
-import { db } from '#/libs/database'
+import { db, escapeLikePattern } from '#/libs/database'
 import { user } from '#/libs/database/schema/auth'
 import { files } from '#/libs/database/schema/files'
 import { kelompok } from '#/libs/database/schema/kelompok'
@@ -26,7 +26,16 @@ import {
 
 export const PenggunaService = {
   async getPenggunaOptions(actorId: number, query: PenggunaModel.OptionsGet['Query']) {
-    const condition = query.all ? undefined : await getPenggunaAccessCondition(db, actorId)
+    const access = await getPenggunaAccessCondition(db, actorId)
+    const condition = query.all
+      ? and(
+          isNotNull(userProfile.noAnggota),
+          ne(sql`btrim(${userProfile.noAnggota})`, ''),
+          or(eq(user.banned, false), isNull(user.banned)),
+        )
+      : access.scope === 'all'
+        ? undefined
+        : access.condition
     const data = await db
       .select({
         id: user.id,
@@ -64,7 +73,7 @@ export const PenggunaService = {
       .where(eq(user.id, penggunaId))
 
     if (!profile) {
-      return new ItemNotFoundError({
+      throw new ItemNotFoundError({
         id: penggunaId,
         message: 'Data profil pengguna tidak ditemukan',
       })
@@ -79,12 +88,33 @@ export const PenggunaService = {
     const imageAction = data.imageAction ?? 'keep'
 
     if (imageAction === 'update') {
-      if (!data.image) {
-        return new ProfileImageRequiredError()
+      const image = data.image?.trim()
+      if (!image) {
+        throw new ProfileImageRequiredError()
       }
 
-      if (!data.image.startsWith('avatar/') || !(await verifyUploadedFile(data.image, AVATAR_MAX_SIZE))) {
-        return new InvalidProfileImageError()
+      if (!image.startsWith('avatar/') || image.includes('..')) {
+        throw new InvalidProfileImageError()
+      }
+
+      const [pendingFile] = await db
+        .select({
+          publicId: files.publicId,
+          mimeType: files.mimeType,
+          size: files.size,
+        })
+        .from(files)
+        .where(and(eq(files.publicId, image), eq(files.status, 'pending'), like(files.publicId, 'avatar/%')))
+
+      if (
+        !pendingFile ||
+        !(await verifyUploadedFile(pendingFile.publicId, {
+          maxSize: AVATAR_MAX_SIZE,
+          expectedMimeType: pendingFile.mimeType,
+          expectedSize: pendingFile.size,
+        }))
+      ) {
+        throw new InvalidProfileImageError()
       }
     }
 
@@ -118,7 +148,14 @@ export const PenggunaService = {
             publicId: files.publicId,
           })
           .from(files)
-          .where(and(eq(files.publicId, data.image!), eq(files.status, 'pending'), like(files.publicId, 'avatar/%')))
+          .where(
+            and(
+              eq(files.publicId, data.image!.trim()),
+              eq(files.status, 'pending'),
+              like(files.publicId, 'avatar/%'),
+              notExists(tx.select({ id: user.id }).from(user).where(eq(user.image, files.publicId))),
+            ),
+          )
           .for('update')
 
         if (!pendingImage) {
@@ -142,27 +179,24 @@ export const PenggunaService = {
       await tx.update(user).set(penggunaData).where(eq(user.id, penggunaId))
 
       const wilayahUpdates: Partial<ProfileWilayah> = {
-        idProvinsi: data.idProvinsi,
-        idKota: data.idKabupatenKota,
-        idKecamatan: data.idKecamatan,
-        idKelurahan: data.idDesaKelurahan,
+        idProvinsi: data.idProvinsi?.trim(),
+        idKota: data.idKabupatenKota?.trim(),
+        idKecamatan: data.idKecamatan?.trim(),
+        idKelurahan: data.idDesaKelurahan?.trim(),
       }
 
+      const trimmedNik = data.nik?.trim()
       const profileData = {
-        nik: data.nik,
-        namaBank: data.namaBank,
-        noRekening: data.noRekening,
-        pemilikRekening: data.pemilikRekening,
-        jalan: data.jalan,
+        nik: trimmedNik,
+        namaBank: data.namaBank?.trim(),
+        noRekening: data.noRekening?.trim(),
+        pemilikRekening: data.pemilikRekening?.trim(),
+        jalan: data.jalan?.trim(),
         ...wilayahUpdates,
       }
 
       if (Object.values(profileData).some((value) => value !== undefined)) {
-        if (
-          [data.idProvinsi, data.idKabupatenKota, data.idKecamatan, data.idDesaKelurahan].some(
-            (value) => value !== undefined,
-          )
-        ) {
+        if (Object.values(wilayahUpdates).some((value) => value !== undefined)) {
           const [currentWilayah] = await tx
             .select({
               idProvinsi: userProfile.idProvinsi,
@@ -252,15 +286,30 @@ export const PenggunaService = {
               set: profileData,
             })
         } catch (error) {
-          if (typeof data.nik === 'string' && isUniqueViolation(error)) {
-            throw new DuplicateNikError({ nik: data.nik })
+          if (typeof trimmedNik === 'string' && isUniqueViolation(error)) {
+            throw new DuplicateNikError({ nik: trimmedNik })
           }
           throw error
         }
       }
 
       if (oldImageToDelete) {
-        await tx.update(files).set({ status: 'pending_delete' }).where(eq(files.publicId, oldImageToDelete))
+        const [otherOwner] = await tx
+          .select({ id: user.id })
+          .from(user)
+          .where(and(eq(user.image, oldImageToDelete), ne(user.id, penggunaId)))
+          .limit(1)
+
+        if (otherOwner) {
+          oldImageToDelete = null
+        } else {
+          const [markedFile] = await tx
+            .update(files)
+            .set({ status: 'pending_delete' })
+            .where(and(eq(files.publicId, oldImageToDelete), like(files.publicId, 'avatar/%')))
+            .returning({ publicId: files.publicId })
+          oldImageToDelete = markedFile?.publicId ?? null
+        }
       }
 
       return {
@@ -282,13 +331,20 @@ export const PenggunaService = {
     const conditions = []
 
     if (query.status === 'pending') {
-      conditions.push(eq(user.banned, true))
+      conditions.push(
+        and(
+          or(isNull(userProfile.noAnggota), eq(sql`btrim(${userProfile.noAnggota})`, '')),
+          or(isNull(user.role), ne(user.role, 'admin')),
+        ),
+      )
     } else if (query.status === 'verified') {
-      conditions.push(or(eq(user.banned, false), isNull(user.banned)))
+      conditions.push(
+        or(and(isNotNull(userProfile.noAnggota), ne(sql`btrim(${userProfile.noAnggota})`, '')), eq(user.role, 'admin')),
+      )
     }
 
     if (query.search) {
-      const searchPattern = `%${query.search}%`
+      const searchPattern = escapeLikePattern(query.search)
       conditions.push(
         or(
           ilike(user.name, searchPattern),
@@ -300,7 +356,8 @@ export const PenggunaService = {
 
     const whereCondition = and(...conditions)
     const offset = (query.page - 1) * query.limit
-    const countQuery = query.search
+    const needsProfileJoin = Boolean(query.search) || query.status !== 'all'
+    const countQuery = needsProfileJoin
       ? db
           .select({ id: user.id })
           .from(user)
@@ -340,7 +397,6 @@ export const PenggunaService = {
     return db.transaction(async (tx) => {
       const [targetPengguna] = await tx
         .select({
-          banned: user.banned,
           idKelompok: user.idKelompok,
         })
         .from(user)
@@ -354,7 +410,15 @@ export const PenggunaService = {
         })
       }
 
-      if (targetPengguna.banned !== true) {
+      const [existingProfile] = await tx
+        .select({
+          noAnggota: userProfile.noAnggota,
+        })
+        .from(userProfile)
+        .where(eq(userProfile.idUser, penggunaId))
+        .for('update')
+
+      if (existingProfile?.noAnggota?.trim()) {
         throw new PenggunaAlreadyVerifiedError({
           penggunaId,
         })
@@ -384,23 +448,19 @@ export const PenggunaService = {
       }
 
       const prefix = `${targetKelompok.kodeKelompok}-${period}-`
-
-      const existingNumbers = await tx
+      const escapedPrefix = `${prefix.replace(/[\\%_]/g, '\\$&')}%`
+      const suffix = sql`substr(${userProfile.noAnggota}, ${prefix.length + 1})`
+      const [sequenceRow] = await tx
         .select({
-          noAnggota: userProfile.noAnggota,
+          maxSequence:
+            sql<number>`coalesce(max(case when ${suffix} ~ '^[0-9]+$' then (${suffix})::bigint end), 0)`.mapWith(
+              Number,
+            ),
         })
         .from(userProfile)
-        .where(sql`left(${userProfile.noAnggota}, ${prefix.length}) = ${prefix}`)
+        .where(like(userProfile.noAnggota, escapedPrefix))
 
-      const maxSequence = existingNumbers.reduce((max, item) => {
-        const segments = item.noAnggota?.split('-') ?? []
-        const lastSegment = segments[segments.length - 1] ?? ''
-
-        const sequence = /^\d+$/.test(lastSegment) ? Number(lastSegment) : Number.NaN
-
-        return Number.isNaN(sequence) ? max : Math.max(max, sequence)
-      }, 0)
-
+      const maxSequence = sequenceRow?.maxSequence ?? 0
       const noAnggota = `${prefix}${String(maxSequence + 1).padStart(4, '0')}`
 
       await tx

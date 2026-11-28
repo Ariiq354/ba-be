@@ -1,15 +1,21 @@
 import { eq } from 'drizzle-orm'
+import { alias } from 'drizzle-orm/pg-core'
 
 import type { Transaction } from '#/libs/database'
 
 import { assertActiveAccounts } from '#/libs/akun'
 import { AkunId } from '#/libs/config'
+import { user } from '#/libs/database/schema/auth'
 import { jurnal, jurnalDetail } from '#/libs/database/schema/jurnal'
 import { pembiayaan } from '#/libs/database/schema/pembiayaan'
 import { getJakartaDate } from '#/libs/date'
 import { assertMember } from '#/libs/penggunaAccess'
 
 import { InvalidPembiayaanError } from './errors'
+
+export const member = alias(user, 'member')
+export const creator = alias(user, 'creator')
+export const approver = alias(user, 'approver')
 
 export function calculatePembiayaanMargin(jumlahPokok: number, persenMarginTahun: number, jangkaWaktuBulan: number) {
   const jumlahMargin = Number(

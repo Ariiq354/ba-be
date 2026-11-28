@@ -1,8 +1,9 @@
 import { and, desc, eq, gt, ilike, or, sql } from 'drizzle-orm'
 
 import { AkunId } from '#/libs/config'
-import { db } from '#/libs/database'
+import { db, escapeLikePattern } from '#/libs/database'
 import { pembiayaanEksternal } from '#/libs/database/schema/pembiayaan-eksternal'
+import { assertShuYearOpen } from '#/libs/laporanKeuangan'
 import {
   assertExternalAccounts,
   getExternalTransactionDate,
@@ -13,17 +14,15 @@ import { allocateTransactionCode } from '#/libs/transaction'
 
 import type * as PembiayaanEksternalModel from './model'
 
-import { getPembiayaanQuery, serializePembiayaan, sisaPembiayaanExpression } from './utils'
+import { getPembiayaanQuery, pembayaran, serializePembiayaan, sisaPembiayaanExpression } from './utils'
 
 export const PembiayaanEksternalService = {
   async getPembiayaan(query: PembiayaanEksternalModel.Get['Query']) {
     const conditions = []
     if (query.search) {
+      const searchPattern = escapeLikePattern(query.search)
       conditions.push(
-        or(
-          ilike(pembiayaanEksternal.kodeTransaksi, `%${query.search}%`),
-          ilike(pembiayaanEksternal.tujuan, `%${query.search}%`),
-        ),
+        or(ilike(pembiayaanEksternal.kodeTransaksi, searchPattern), ilike(pembiayaanEksternal.tujuan, searchPattern)),
       )
     }
     if (query.statusPelunasan !== 'all') {
@@ -32,10 +31,17 @@ export const PembiayaanEksternalService = {
       )
     }
     const condition = and(...conditions)
-    const [[count], rows] = await Promise.all([
-      db
-        .select({ total: sql<number>`count(*)`.mapWith(Number) })
-        .from(getPembiayaanQuery().where(condition).as('filtered_pembiayaan_eksternal')),
+    const countQuery =
+      query.statusPelunasan === 'all'
+        ? db.$count(pembiayaanEksternal, condition)
+        : db
+            .select({ total: sql<number>`count(*)`.mapWith(Number) })
+            .from(pembiayaanEksternal)
+            .leftJoin(pembayaran, eq(pembayaran.pembiayaanId, pembiayaanEksternal.id))
+            .where(condition)
+            .then(([row]) => row?.total ?? 0)
+    const [total, rows] = await Promise.all([
+      countQuery,
       getPembiayaanQuery()
         .where(condition)
         .orderBy(desc(pembiayaanEksternal.tanggalPembiayaan), desc(pembiayaanEksternal.id))
@@ -43,7 +49,7 @@ export const PembiayaanEksternalService = {
         .offset((query.page - 1) * query.limit),
     ])
     return {
-      total: count?.total ?? 0,
+      total,
       data: rows.map(serializePembiayaan),
     } satisfies PembiayaanEksternalModel.Get['Response'][200]
   },
@@ -71,6 +77,7 @@ export const PembiayaanEksternalService = {
     const tanggalPembiayaan = getExternalTransactionDate(data.tanggalPembiayaan)
     const akunId = AkunId.BANKBSI
     await db.transaction(async (tx) => {
+      await assertShuYearOpen(tx, tanggalPembiayaan)
       await assertExternalAccounts(tx, akunId, data.jumlahMargin)
       const kodeTransaksi = await allocateTransactionCode(tx, 'pembiayaanEksternal', tanggalPembiayaan)
       await tx.insert(pembiayaanEksternal).values({

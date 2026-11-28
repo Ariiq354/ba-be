@@ -1,4 +1,4 @@
-import Elysia, { HTTPError, status } from 'elysia'
+import Elysia, { status } from 'elysia'
 
 import { AuthMacro } from '#/plugins/macro'
 
@@ -36,8 +36,7 @@ export const PenggunaRoutes = new Elysia({ prefix: 'pengguna', tags: ['Pengguna'
       response: PenggunaModel.ProfilePatch.Response,
     },
     async ({ user, body }) => {
-      const result = await PenggunaService.updateProfile(user.id, body)
-      if (result instanceof HTTPError) return result
+      await PenggunaService.updateProfile(user.id, body)
       return status(200, { message: 'Success' })
     },
   )

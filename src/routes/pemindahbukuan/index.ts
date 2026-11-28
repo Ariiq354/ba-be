@@ -1,4 +1,4 @@
-import Elysia, { HTTPError, status } from 'elysia'
+import Elysia, { status } from 'elysia'
 
 import { AuthMacro } from '#/plugins/macro'
 
@@ -84,8 +84,7 @@ export const PemindahbukuanRoutes = new Elysia({
       response: PemindahbukuanModel.ByIdRejectPatch.Response,
     },
     async ({ user, params, body }) => {
-      const result = await PemindahbukuanService.rejectPemindahbukuan(params.id, user.id, body.alasanPenolakan)
-      if (result instanceof HTTPError) return result
+      await PemindahbukuanService.rejectPemindahbukuan(params.id, user.id, body.alasanPenolakan)
       return status(200, { message: 'Success' })
     },
   )

@@ -21,6 +21,7 @@ export const userProfile = snakeCase.table(
     idKelurahan: text().references(() => kelurahan.id, { onDelete: 'set null' }),
   },
   (table) => [
+    index('user_profile_no_anggota_pattern_idx').on(table.noAnggota.op('text_pattern_ops')),
     index('user_profile_provinsi_id_idx').on(table.idProvinsi),
     index('user_profile_kota_id_idx').on(table.idKota),
     index('user_profile_kecamatan_id_idx').on(table.idKecamatan),

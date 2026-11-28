@@ -1,19 +1,11 @@
 function hasPgErrorCode(error: unknown, code: string): boolean {
-  if (typeof error !== 'object' || error === null) {
-    return false
-  }
-
-  // Check direct code on error (Postgres.js / direct driver error)
-  if ('code' in error && error.code === code) {
-    return true
-  }
-
-  // Check nested code in cause (Drizzle wrapped error)
-  if ('cause' in error) {
-    const cause = error.cause
-    if (typeof cause === 'object' && cause !== null && 'code' in cause && cause.code === code) {
+  let current: unknown = error
+  for (let depth = 0; depth < 5 && typeof current === 'object' && current !== null; depth++) {
+    if ('code' in current && current.code === code) {
       return true
     }
+
+    current = 'cause' in current ? current.cause : null
   }
 
   return false

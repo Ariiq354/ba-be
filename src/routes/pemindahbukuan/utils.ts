@@ -27,7 +27,7 @@ export const sourceAccount = alias(akunKeuangan, 'source_account')
 export const destinationAccount = alias(akunKeuangan, 'destination_account')
 
 export async function assertBuybackAdmin(connection: typeof db | Transaction, actorId: number) {
-  if ((await getPenggunaAccessCondition(connection, actorId)) !== undefined) {
+  if ((await getPenggunaAccessCondition(connection, actorId)).scope !== 'all') {
     throw new ForbiddenError()
   }
 }

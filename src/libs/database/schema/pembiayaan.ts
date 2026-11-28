@@ -47,6 +47,8 @@ export const pembiayaan = snakeCase.table(
     index('pembiayaan_akun_id_idx').on(table.akunId),
     index('pembiayaan_tanggal_pembiayaan_idx').on(table.tanggalPembiayaan),
     index('pembiayaan_status_approved_idx').on(table.statusApproved),
+    index('pembiayaan_status_tanggal_idx').on(table.statusApproved, table.tanggalPembiayaan),
+    index('pembiayaan_user_status_idx').on(table.userId, table.statusApproved),
   ],
 )
 
@@ -81,6 +83,7 @@ export const angsuran = snakeCase.table(
       sql`${table.jumlahMargin} >= 0 and ${table.jumlahMargin} <= ${table.jumlahPembayaran}`,
     ),
     index('angsuran_pembiayaan_id_idx').on(table.pembiayaanId),
+    index('angsuran_pembiayaan_status_idx').on(table.pembiayaanId, table.statusApproved),
     index('angsuran_akun_id_idx').on(table.akunId),
     index('angsuran_tanggal_transaksi_idx').on(table.tanggalTransaksi),
     index('angsuran_status_approved_idx').on(table.statusApproved),

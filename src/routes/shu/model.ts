@@ -3,19 +3,17 @@ import type { UnwrapModels } from 'elysia'
 import { t } from 'elysia'
 
 import { ErrorSchema, ForbiddenSchema, SuccessSchema, UnauthorizedSchema, ValidationErrorSchema } from '#/libs/errors'
-import { positiveRupiahSchema } from '#/libs/schema'
+import { databaseIdSchema, positiveRupiahSchema } from '#/libs/schema'
 
 const tahunSchema = t.Integer({ minimum: 1, maximum: 9999 })
 
 export const Get = {
   Query: t.Object({
     tahun: tahunSchema,
-    userId: t.Optional(
-      t.Integer({
-        minimum: 1,
-        description: 'Default pengguna login. Hanya admin yang dapat memilih pengguna lain.',
-      }),
-    ),
+    userId: t.Optional({
+      ...databaseIdSchema,
+      description: 'Default pengguna login. Hanya admin yang dapat memilih pengguna lain.',
+    }),
   }),
   Response: {
     200: t.Object({
@@ -30,6 +28,7 @@ export const Get = {
     }),
     401: UnauthorizedSchema,
     403: ForbiddenSchema,
+    422: ValidationErrorSchema,
   },
 } as const
 
@@ -38,7 +37,7 @@ export type Get = UnwrapModels<typeof Get>
 export const MonitoringGet = {
   Query: t.Object({
     tahun: tahunSchema,
-    idKelompok: t.Optional(t.Integer({ minimum: 1 })),
+    idKelompok: t.Optional(databaseIdSchema),
   }),
   Response: {
     200: t.Object({
@@ -72,6 +71,7 @@ export const ReferensiGet = {
     }),
     401: UnauthorizedSchema,
     403: ForbiddenSchema,
+    422: ValidationErrorSchema,
   },
 } as const
 
@@ -88,6 +88,7 @@ export const Post = {
     401: UnauthorizedSchema,
     403: ForbiddenSchema,
     409: ErrorSchema,
+    422: ValidationErrorSchema,
   },
 } as const
 
@@ -102,6 +103,7 @@ export const PengalihanPost = {
     403: ForbiddenSchema,
     404: ErrorSchema,
     409: ErrorSchema,
+    422: ValidationErrorSchema,
   },
 } as const
 

@@ -1,4 +1,4 @@
-import { boolean, index, integer, snakeCase, text, timestamp } from 'drizzle-orm/pg-core'
+import { boolean, index, integer, snakeCase, text, timestamp, uniqueIndex } from 'drizzle-orm/pg-core'
 
 import { createdUpdated } from './common'
 import { kelompok } from './kelompok'
@@ -23,7 +23,7 @@ export const user = snakeCase.table(
     banExpires: timestamp({ withTimezone: true }),
     ...createdUpdated,
   },
-  (table) => [index('user_kelompok_idx').on(table.idKelompok)],
+  (table) => [index('user_kelompok_idx').on(table.idKelompok), index('user_image_idx').on(table.image)],
 )
 
 export const session = snakeCase.table(
@@ -61,7 +61,10 @@ export const account = snakeCase.table(
     password: text(),
     ...createdUpdated,
   },
-  (table) => [index('userid_idx').on(table.userId)],
+  (table) => [
+    index('userid_idx').on(table.userId),
+    uniqueIndex('account_provider_account_idx').on(table.providerId, table.accountId),
+  ],
 )
 
 export const verification = snakeCase.table(

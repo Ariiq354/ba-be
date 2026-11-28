@@ -21,7 +21,7 @@ export const simpananSaldo = snakeCase.table(
     id: integer().primaryKey().generatedByDefaultAsIdentity(),
     userId: integer()
       .notNull()
-      .references(() => user.id, { onDelete: 'cascade' })
+      .references(() => user.id)
       .unique(),
     saldoTabungan: bigint({ mode: 'number' }).notNull().default(0),
     jumlahSaham: numeric({ precision: 11, scale: 1, mode: 'number' }).notNull().default(0),
@@ -29,7 +29,7 @@ export const simpananSaldo = snakeCase.table(
   },
   (table) => [
     check('simpanan_saldo_tabungan_check', sql`${table.saldoTabungan} >= 0`),
-    check('simpanan_saldo_saham_check', sql`${table.jumlahSaham} >= 0`),
+    check('simpanan_saldo_saham_check', sql`${table.jumlahSaham} >= 0 and mod(${table.jumlahSaham} * 2, 1) = 0`),
   ],
 )
 
@@ -65,10 +65,29 @@ export const simpananRiwayat = snakeCase.table(
     ...createdUpdated,
   },
   (table) => [
+    check('simpanan_riwayat_nilai_check', sql`${table.nilaiTransaksi} > 0`),
+    check('simpanan_riwayat_saham_check', sql`${table.jumlahSaham} >= 0 and mod(${table.jumlahSaham} * 2, 1) = 0`),
+    check(
+      'simpanan_riwayat_harga_check',
+      sql`${table.hargaPerSaham} >= 0 and ${table.hargaNominalPerSaham} >= 0 and ${table.agioSaham} >= 0`,
+    ),
+    check(
+      'simpanan_riwayat_saldo_setelah_check',
+      sql`${table.saldoSetelahTransaksi} is null or ${table.saldoSetelahTransaksi} >= 0`,
+    ),
+    check(
+      'simpanan_riwayat_saham_setelah_check',
+      sql`${table.jumlahSahamSetelahTransaksi} is null or (${table.jumlahSahamSetelahTransaksi} >= 0 and mod(${table.jumlahSahamSetelahTransaksi} * 2, 1) = 0)`,
+    ),
+    check(
+      'simpanan_riwayat_saham_penarikan_check',
+      sql`not (${table.jenisSimpanan} = 'saham' and ${table.jenisTransaksi} = 'penarikan')`,
+    ),
     index('simpanan_riwayat_user_id_idx').on(table.userId),
     index('simpanan_riwayat_akun_id_idx').on(table.akunId),
     index('simpanan_riwayat_tanggal_transaksi_idx').on(table.tanggalTransaksi),
     index('simpanan_riwayat_status_approved_idx').on(table.statusApproved),
+    index('simpanan_riwayat_status_approved_at_idx').on(table.statusApproved, table.approvedAt),
     index('simpanan_riwayat_user_status_idx').on(table.userId, table.statusApproved),
   ],
 )
@@ -106,14 +125,23 @@ export const pemindahbukuan = snakeCase.table(
     ...createdUpdated,
   },
   (table) => [
+    check('pemindahbukuan_nominal_check', sql`${table.nominal} > 0`),
+    check('pemindahbukuan_saham_check', sql`${table.jumlahSaham} >= 0 and mod(${table.jumlahSaham} * 2, 1) = 0`),
+    check(
+      'pemindahbukuan_harga_check',
+      sql`${table.hargaPerSaham} >= 0 and ${table.hargaNominalPerSaham} >= 0 and ${table.agioSaham} >= 0`,
+    ),
     check(
       'pemindahbukuan_tujuan_check',
-      sql`(${table.tipePemindahbukuan} = 'pembelian_kembali_saham') = (${table.idUserTujuan} is null)`,
+      sql`(${table.tipePemindahbukuan} = 'pembelian_kembali_saham' and ${table.idUserTujuan} is null) or (${table.tipePemindahbukuan} = 'tabungan_ke_saham' and ${table.idUserSumber} = ${table.idUserTujuan}) or (${table.tipePemindahbukuan} in ('tabungan_ke_tabungan', 'saham_ke_saham') and ${table.idUserTujuan} is not null and ${table.idUserSumber} <> ${table.idUserTujuan})`,
     ),
     index('pemindahbukuan_user_sumber_idx').on(table.idUserSumber),
     index('pemindahbukuan_user_tujuan_idx').on(table.idUserTujuan),
+    index('pemindahbukuan_akun_sumber_idx').on(table.akunIdSumber),
+    index('pemindahbukuan_akun_tujuan_idx').on(table.akunIdTujuan),
     index('pemindahbukuan_tanggal_transaksi_idx').on(table.tanggalTransaksi),
     index('pemindahbukuan_status_approved_idx').on(table.statusApproved),
+    index('pemindahbukuan_status_approved_at_idx').on(table.statusApproved, table.approvedAt),
     index('pemindahbukuan_user_sumber_status_idx').on(table.idUserSumber, table.statusApproved),
   ],
 )

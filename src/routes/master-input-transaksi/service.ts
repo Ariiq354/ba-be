@@ -1,7 +1,7 @@
 import { and, asc, eq, ilike, inArray } from 'drizzle-orm'
 import { alias } from 'drizzle-orm/pg-core'
 
-import { db } from '#/libs/database'
+import { db, escapeLikePattern } from '#/libs/database'
 import { akunKeuangan } from '#/libs/database/schema/akun'
 import { templateTransaksi } from '#/libs/database/schema/master'
 import { ItemNotFoundError, ItemsNotFoundError } from '#/libs/errors'
@@ -13,13 +13,17 @@ import { validateTemplateAkun } from './utils'
 
 export const MasterInputTransaksiService = {
   async getTemplateOptions() {
+    const akunDebit = alias(akunKeuangan, 'akun_debit')
+    const akunKredit = alias(akunKeuangan, 'akun_kredit')
     const data = await db
       .select({
         id: templateTransaksi.id,
         nama: templateTransaksi.nama,
       })
       .from(templateTransaksi)
-      .where(eq(templateTransaksi.isActive, true))
+      .innerJoin(akunDebit, eq(akunDebit.id, templateTransaksi.akunDebitId))
+      .innerJoin(akunKredit, eq(akunKredit.id, templateTransaksi.akunKreditId))
+      .where(and(eq(templateTransaksi.isActive, true), eq(akunDebit.isActive, true), eq(akunKredit.isActive, true)))
       .orderBy(asc(templateTransaksi.nama), asc(templateTransaksi.id))
 
     return { data } satisfies MasterInputTransaksiModel.OptionsGet['Response'][200]
@@ -28,7 +32,7 @@ export const MasterInputTransaksiService = {
   async getPaginatedTemplate(query: MasterInputTransaksiModel.Get['Query']) {
     const conditions = []
     if (query.search) {
-      conditions.push(ilike(templateTransaksi.nama, `%${query.search}%`))
+      conditions.push(ilike(templateTransaksi.nama, escapeLikePattern(query.search)))
     }
     if (query.isActive !== undefined) {
       conditions.push(eq(templateTransaksi.isActive, query.isActive))

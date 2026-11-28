@@ -18,6 +18,7 @@ export async function validateTemplateAkun(tx: Transaction, akunDebitId: number,
     .from(akunKeuangan)
     .where(inArray(akunKeuangan.id, ids))
     .orderBy(asc(akunKeuangan.id))
+    .for('share')
 
   const existingIds = new Set(rows.map((row) => row.id))
   const missingIds = ids.filter((id) => !existingIds.has(id))

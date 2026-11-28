@@ -2,7 +2,9 @@ import type { UnwrapModels } from 'elysia'
 
 import { t } from 'elysia'
 
-const wilayahIdSchema = t.String({ minLength: 1, pattern: '\\S' })
+import { ValidationErrorSchema } from '#/libs/errors'
+
+const wilayahIdSchema = t.String({ minLength: 1, maxLength: 32, pattern: '\\S' })
 
 export const ProvinsiGet = {
   Response: {
@@ -32,6 +34,7 @@ export const KabupatenKotaGet = {
         }),
       ),
     }),
+    422: ValidationErrorSchema,
   },
 } as const
 
@@ -50,6 +53,7 @@ export const KecamatanGet = {
         }),
       ),
     }),
+    422: ValidationErrorSchema,
   },
 } as const
 
@@ -68,6 +72,7 @@ export const DesaKelurahanGet = {
         }),
       ),
     }),
+    422: ValidationErrorSchema,
   },
 } as const
 

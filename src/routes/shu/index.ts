@@ -15,7 +15,7 @@ export const ShuRoutes = new Elysia({ prefix: 'shu', tags: ['SHU'] })
       response: ShuModel.MonitoringGet.Response,
       detail: {
         description:
-          'Monitoring SHU seluruh pengguna tanpa pagination, khusus admin. tahun wajib dan idKelompok opsional. Pengguna tanpa catatan SHU pada tahun tersebut tetap ditampilkan dengan nominal nol serta id dan dialihkanAt null.',
+          'Monitoring SHU seluruh pengguna tanpa pagination, khusus admin. tahun wajib dan idKelompok opsional. Pengguna tanpa catatan SHU pada tahun tersebut tetap ditampilkan dengan nominal nol.',
       },
     },
     ({ query }) => ShuService.getMonitoring(query),
@@ -27,7 +27,7 @@ export const ShuRoutes = new Elysia({ prefix: 'shu', tags: ['SHU'] })
       query: ShuModel.Get.Query,
       response: ShuModel.Get.Response,
     },
-    ({ query, user }) => ShuService.getShu(user, query),
+    ({ query, user }) => ShuService.getShu(user.id, query),
   )
   .get(
     '/referensi',

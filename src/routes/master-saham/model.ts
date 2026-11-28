@@ -2,7 +2,7 @@ import type { UnwrapModels } from 'elysia'
 
 import { t } from 'elysia'
 
-import { ErrorSchema, ForbiddenSchema, SuccessSchema, UnauthorizedSchema } from '#/libs/errors'
+import { ErrorSchema, ForbiddenSchema, SuccessSchema, UnauthorizedSchema, ValidationErrorSchema } from '#/libs/errors'
 import { paginationSchema, positiveRupiahSchema } from '#/libs/schema'
 
 const hargaSahamResponseSchema = t.Object({
@@ -23,6 +23,7 @@ export const Get = {
     }),
     401: UnauthorizedSchema,
     403: ForbiddenSchema,
+    422: ValidationErrorSchema,
   },
 } as const
 
@@ -60,6 +61,7 @@ export const Post = {
     201: SuccessSchema,
     401: UnauthorizedSchema,
     403: ForbiddenSchema,
+    422: ValidationErrorSchema,
   },
 } as const
 

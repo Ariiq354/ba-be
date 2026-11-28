@@ -3,23 +3,28 @@ import type { UnwrapModels } from 'elysia'
 import { t } from 'elysia'
 
 import { ErrorSchema, ForbiddenSchema, SuccessSchema, UnauthorizedSchema, ValidationErrorSchema } from '#/libs/errors'
-import { jumlahSahamSchema, positiveRupiahSchema, searchSchema } from '#/libs/schema'
+import {
+  alasanPenolakanSchema,
+  databaseIdSchema,
+  deleteBulkSchema,
+  idParamsSchema,
+  jumlahSahamSchema,
+  keteranganSchema,
+  paginationSchema,
+  positiveHalfSahamSchema,
+  positiveIntegerSahamSchema,
+  positiveRupiahSchema,
+  searchSchema,
+} from '#/libs/schema'
 
-const databaseIdSchema = t.Integer({ minimum: 1 })
-const positiveIntegerSchema = positiveRupiahSchema
-const idParamsSchema = t.Object({
-  id: databaseIdSchema,
-})
 const transferProperties = {
-  idUserSumber: t.Optional(
-    t.Integer({
-      minimum: 1,
-      description:
-        'Anggota sumber. Jika tidak dikirim, menggunakan pengguna yang login. Admin atau PJ dapat mengajukan untuk anggota dalam cakupan aksesnya.',
-    }),
-  ),
+  idUserSumber: t.Optional({
+    ...databaseIdSchema,
+    description:
+      'Anggota sumber. Jika tidak dikirim, menggunakan pengguna yang login. Admin atau PJ dapat mengajukan untuk anggota dalam cakupan aksesnya.',
+  }),
   idUserTujuan: databaseIdSchema,
-  keterangan: t.Optional(t.Nullable(t.String())),
+  keterangan: keteranganSchema,
 }
 
 const pemindahbukuanResponseSchema = t.Object({
@@ -55,8 +60,7 @@ const pemindahbukuanResponseSchema = t.Object({
 
 export const Get = {
   Query: t.Object({
-    page: t.Integer({ minimum: 1, default: 1 }),
-    limit: t.Integer({ minimum: 1, maximum: 100, default: 10 }),
+    ...paginationSchema.properties,
     ...searchSchema.properties,
     userId: t.Optional(databaseIdSchema),
     status: t.UnionEnum(['all', 'pending', 'approved', 'rejected'], { default: 'all' }),
@@ -96,28 +100,28 @@ export const Post = {
     t.Object({
       ...transferProperties,
       tipePemindahbukuan: t.Literal('tabungan_ke_tabungan'),
-      nominal: positiveIntegerSchema,
+      nominal: positiveRupiahSchema,
     }),
     t.Object({
       ...transferProperties,
       tipePemindahbukuan: t.Literal('saham_ke_saham'),
-      jumlahSaham: positiveIntegerSchema,
+      jumlahSaham: positiveIntegerSahamSchema,
     }),
     t.Object({
       ...transferProperties,
       tipePemindahbukuan: t.Literal('tabungan_ke_saham'),
-      idUserTujuan: t.Integer({
-        minimum: 1,
+      idUserTujuan: {
+        ...databaseIdSchema,
         description: 'Harus sama dengan anggota sumber. Konversi tabungan ke saham hanya untuk anggota yang sama.',
-      }),
-      jumlahSaham: positiveIntegerSchema,
+      },
+      jumlahSaham: positiveIntegerSahamSchema,
     }),
     t.Object(
       {
         tipePemindahbukuan: t.Literal('pembelian_kembali_saham'),
         idUserSumber: databaseIdSchema,
         idUserTujuan: t.Optional(t.Null()),
-        jumlahSaham: t.Number({ minimum: 0.5, multipleOf: 0.5 }),
+        jumlahSaham: positiveHalfSahamSchema,
         keterangan: transferProperties.keterangan,
       },
       { additionalProperties: false },
@@ -137,9 +141,7 @@ export const Post = {
 export type Post = UnwrapModels<typeof Post>
 
 export const Delete = {
-  Body: t.Object({
-    ids: t.Array(databaseIdSchema, { minItems: 1, uniqueItems: true }),
-  }),
+  Body: deleteBulkSchema,
   Response: {
     200: SuccessSchema,
     401: UnauthorizedSchema,
@@ -169,7 +171,7 @@ export type ByIdApprovePatch = UnwrapModels<typeof ByIdApprovePatch>
 export const ByIdRejectPatch = {
   Params: idParamsSchema,
   Body: t.Object({
-    alasanPenolakan: t.String(),
+    alasanPenolakan: alasanPenolakanSchema,
   }),
   Response: {
     200: SuccessSchema,

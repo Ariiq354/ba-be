@@ -22,14 +22,23 @@ export function calculateBobot(tahun: number, mutations: ShuMutation[], unitMult
       if (!mutation.approvedAt || !Number.isFinite(mutation.approvedAt.getTime())) {
         throw new InvalidShuApprovalDateError(mutation.kodeTransaksi)
       }
-      return { ...mutation, approvedAt: mutation.approvedAt }
+      const scaledAmount = mutation.jumlah * unitMultiplier
+      if (!Number.isSafeInteger(scaledAmount)) {
+        throw new InvalidShuError(`Nilai mutasi transaksi ${mutation.kodeTransaksi} tidak valid`)
+      }
+      const day = Date.parse(`${getJakartaDate(mutation.approvedAt)}T00:00:00Z`) / 86400000
+      return { ...mutation, approvedAt: mutation.approvedAt, scaledAmount, day }
     })
     .toSorted(
-      (a, b) => a.approvedAt.getTime() - b.approvedAt.getTime() || a.kodeTransaksi.localeCompare(b.kodeTransaksi),
+      (a, b) =>
+        a.day - b.day ||
+        (a.jumlah > 0 ? 0 : 1) - (b.jumlah > 0 ? 0 : 1) ||
+        a.approvedAt.getTime() - b.approvedAt.getTime() ||
+        a.kodeTransaksi.localeCompare(b.kodeTransaksi),
     )
 
   for (const mutation of ordered) {
-    const day = Date.parse(`${getJakartaDate(mutation.approvedAt)}T00:00:00Z`) / 86400000
+    const { day } = mutation
     if (day >= end) continue
 
     let history = histories.get(mutation.idUser)
@@ -39,11 +48,11 @@ export function calculateBobot(tahun: number, mutations: ShuMutation[], unitMult
     }
 
     if (mutation.jumlah > 0) {
-      history.lots.push({ jumlah: BigInt(mutation.jumlah * unitMultiplier), mulai: Math.max(start, day) })
+      history.lots.push({ jumlah: BigInt(mutation.scaledAmount), mulai: Math.max(start, day) })
       continue
     }
 
-    let remaining = -BigInt(mutation.jumlah * unitMultiplier)
+    let remaining = -BigInt(mutation.scaledAmount)
     while (remaining > 0n) {
       const lot = history.lots.at(-1)
       if (!lot) {

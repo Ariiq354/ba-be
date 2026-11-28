@@ -2,13 +2,17 @@ import type { UnwrapModels } from 'elysia'
 
 import { t } from 'elysia'
 
-import { PAYMENT_METHODS } from '#/libs/akun'
 import { ErrorSchema, ForbiddenSchema, SuccessSchema, UnauthorizedSchema, ValidationErrorSchema } from '#/libs/errors'
-import { positiveRupiahSchema, searchSchema } from '#/libs/schema'
-
-const databaseIdSchema = t.Integer({ minimum: 1 })
-const idParamsSchema = t.Object({ id: databaseIdSchema })
-const paymentMethodSchema = t.UnionEnum(PAYMENT_METHODS)
+import {
+  alasanPenolakanSchema,
+  databaseIdSchema,
+  deleteBulkSchema,
+  idParamsSchema,
+  paginationSchema,
+  paymentMethodSchema,
+  positiveRupiahSchema,
+  searchSchema,
+} from '#/libs/schema'
 
 const angsuranResponseSchema = t.Object({
   id: t.Integer(),
@@ -40,8 +44,7 @@ const errorResponses = {
 
 export const Get = {
   Query: t.Object({
-    page: t.Integer({ minimum: 1, default: 1 }),
-    limit: t.Integer({ minimum: 1, maximum: 100, default: 10 }),
+    ...paginationSchema.properties,
     ...searchSchema.properties,
     pembiayaanId: t.Optional(databaseIdSchema),
     userId: t.Optional(databaseIdSchema),
@@ -70,7 +73,7 @@ export const Post = {
     pembiayaanId: databaseIdSchema,
     jumlahPembayaran: positiveRupiahSchema,
     metodePembayaran: paymentMethodSchema,
-    keterangan: t.Optional(t.String()),
+    keterangan: t.Optional(t.String({ maxLength: 1000 })),
   }),
   Response: { 201: SuccessSchema, ...errorResponses },
 } as const
@@ -78,7 +81,7 @@ export const Post = {
 export type Post = UnwrapModels<typeof Post>
 
 export const Delete = {
-  Body: t.Object({ ids: t.Array(databaseIdSchema, { minItems: 1, uniqueItems: true }) }),
+  Body: deleteBulkSchema,
   Response: { 200: SuccessSchema, ...errorResponses },
 } as const
 
@@ -93,7 +96,7 @@ export type ByIdApprovePatch = UnwrapModels<typeof ByIdApprovePatch>
 
 export const ByIdRejectPatch = {
   Params: idParamsSchema,
-  Body: t.Object({ alasanPenolakan: t.String({ minLength: 1 }) }),
+  Body: t.Object({ alasanPenolakan: alasanPenolakanSchema }),
   Response: ByIdApprovePatch.Response,
 } as const
 

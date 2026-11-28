@@ -8,6 +8,7 @@ import * as kelompokSchema from './schema/kelompok'
 import * as masterSchema from './schema/master'
 import * as pembiayaanSchema from './schema/pembiayaan'
 import * as pembiayaanEksternalSchema from './schema/pembiayaan-eksternal'
+import * as sequenceSchema from './schema/sequence'
 import * as shuSchema from './schema/shu'
 import * as simpananSchema from './schema/simpanan'
 import * as usersSchema from './schema/users'
@@ -23,6 +24,7 @@ export const relations = defineRelations(
     ...masterSchema,
     ...pembiayaanSchema,
     ...pembiayaanEksternalSchema,
+    ...sequenceSchema,
     ...shuSchema,
     ...simpananSchema,
     ...usersSchema,

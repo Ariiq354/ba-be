@@ -3,32 +3,21 @@ import { inArray } from 'drizzle-orm'
 import type { Transaction } from '#/libs/database'
 
 import { akunKeuangan } from '#/libs/database/schema/akun'
-import { user } from '#/libs/database/schema/auth'
 import { jurnal, jurnalDetail } from '#/libs/database/schema/jurnal'
+import { assertShuYearOpen } from '#/libs/laporanKeuangan'
 import { allocateTransactionCode } from '#/libs/transaction'
 
 import type * as JurnalModel from './model'
 
-import { AkunNotFoundError, InactiveAkunError } from './errors'
-
-export const jurnalHeaderSelection = {
-  id: jurnal.id,
-  kodeTransaksi: jurnal.kodeTransaksi,
-  tanggalTransaksi: jurnal.tanggalTransaksi,
-  keterangan: jurnal.keterangan,
-}
-
-export const jurnalDetailSelection = {
-  jurnalId: jurnalDetail.jurnalId,
-  kodeAkun: akunKeuangan.kodeAkun,
-  namaAkun: akunKeuangan.namaAkun,
-  userId: jurnalDetail.userId,
-  userName: user.name,
-  debit: jurnalDetail.debit,
-  kredit: jurnalDetail.kredit,
-}
+import { AkunNotFoundError, InactiveAkunError, InvalidJurnalError } from './errors'
 
 export async function insertJurnal(tx: Transaction, userId: number, data: JurnalModel.Post['Body']) {
+  if (data.tanggalTransaksi.startsWith('0000')) {
+    throw new InvalidJurnalError({ reason: 'invalid_details' })
+  }
+
+  await assertShuYearOpen(tx, data.tanggalTransaksi)
+
   const akunIds = [...new Set(data.details.map((detail) => detail.akunId))]
   const accounts = await tx
     .select({ id: akunKeuangan.id, isActive: akunKeuangan.isActive })

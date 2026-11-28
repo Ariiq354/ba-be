@@ -5,6 +5,23 @@ import type { Transaction } from './database'
 import { db } from './database'
 import { akunKeuangan } from './database/schema/akun'
 import { jurnal, jurnalDetail } from './database/schema/jurnal'
+import { shu } from './database/schema/shu'
+import { ShuPeriodClosedError } from './errors'
+
+export async function assertShuYearOpen(tx: Transaction, tanggalTransaksi: string) {
+  const tahun = Number(tanggalTransaksi.slice(0, 4))
+  if (!Number.isInteger(tahun) || tahun < 1) {
+    return
+  }
+
+  const lockKey = `shu-year:${tahun}`
+  await tx.execute(sql`select pg_advisory_xact_lock_shared(hashtextextended(${lockKey}, 0))`)
+
+  const [distributed] = await tx.select({ id: shu.id }).from(shu).where(eq(shu.tahun, tahun)).limit(1)
+  if (distributed) {
+    throw new ShuPeriodClosedError({ tahun })
+  }
+}
 
 type KategoriAkun = 'aktiva' | 'pasiva' | 'pendapatan' | 'biaya'
 
@@ -29,19 +46,28 @@ export async function getMutasiBulanan(
   kategori: Array<typeof akunKeuangan.$inferSelect.kategori>,
   connection: typeof db | Transaction = db,
 ) {
+  if (!Number.isInteger(tahun) || tahun < 1 || tahun > 9999) {
+    throw new RangeError('Tahun laporan harus berupa bilangan bulat antara 1 dan 9999')
+  }
+
   const year = String(tahun).padStart(4, '0')
   const bulan = sql<number>`extract(month from ${jurnal.tanggalTransaksi})`
   const mutasiBulanan = connection
     .select({
       akunId: jurnalDetail.akunId,
       bulan: bulan.mapWith(Number).as('bulan'),
-      jumlah: sql<number>`sum(${jurnalDetail.debit}::bigint - ${jurnalDetail.kredit}::bigint)`
-        .mapWith(Number)
-        .as('jumlah'),
+      jumlah: sql<number>`sum(${jurnalDetail.debit}) - sum(${jurnalDetail.kredit})`.mapWith(Number).as('jumlah'),
     })
     .from(jurnalDetail)
     .innerJoin(jurnal, eq(jurnal.id, jurnalDetail.jurnalId))
-    .where(and(gte(jurnal.tanggalTransaksi, `${year}-01-01`), lte(jurnal.tanggalTransaksi, `${year}-12-31`)))
+    .innerJoin(akunKeuangan, eq(akunKeuangan.id, jurnalDetail.akunId))
+    .where(
+      and(
+        gte(jurnal.tanggalTransaksi, `${year}-01-01`),
+        lte(jurnal.tanggalTransaksi, `${year}-12-31`),
+        inArray(akunKeuangan.kategori, kategori),
+      ),
+    )
     .groupBy(jurnalDetail.akunId, bulan)
     .as('mutasi_bulanan')
 

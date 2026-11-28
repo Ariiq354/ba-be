@@ -1,8 +1,16 @@
+import process from 'node:process'
+
+const extraOrigins = (process.env.FRONTEND_ORIGINS ?? '')
+  .split(',')
+  .map((origin) => origin.trim())
+  .filter(Boolean)
+
 export const FRONTEND_ORIGINS = [
-  'http://localhost:3000',
+  ...(process.env.NODE_ENV === 'production' ? [] : ['http://localhost:3000']),
   'https://ubberkahamanah.my.id',
   'https://ba-fe-production.up.railway.app',
   'bamobile://',
+  ...extraOrigins,
 ]
 
 export enum AkunId {

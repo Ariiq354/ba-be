@@ -1,9 +1,8 @@
 import { and, desc, eq, gte, ilike, inArray, isNotNull, isNull, lte, or, sql } from 'drizzle-orm'
-import { alias } from 'drizzle-orm/pg-core'
 
 import { assertActiveAccounts, assertPaymentAccount, PAYMENT_ACCOUNTS } from '#/libs/akun'
 import { AkunId } from '#/libs/config'
-import { db } from '#/libs/database'
+import { db, escapeLikePattern } from '#/libs/database'
 import { user } from '#/libs/database/schema/auth'
 import { jurnal, jurnalDetail } from '#/libs/database/schema/jurnal'
 import { margin } from '#/libs/database/schema/master'
@@ -26,11 +25,7 @@ import {
   PembiayaanNotTransferredError,
   PembiayaanTransferredCancellationError,
 } from './errors'
-import { calculatePembiayaanMargin, recordWakalahTransfer } from './utils'
-
-const member = alias(user, 'member')
-const creator = alias(user, 'creator')
-const approver = alias(user, 'approver')
+import { approver, calculatePembiayaanMargin, creator, member, recordWakalahTransfer } from './utils'
 
 export const PembiayaanService = {
   async getMonitoring() {
@@ -141,18 +136,18 @@ export const PembiayaanService = {
   },
 
   async getPembiayaan(actorId: number, query: PembiayaanModel.Get['Query']) {
-    const accessCondition = await getPenggunaAccessCondition(db, actorId)
-    if (accessCondition !== undefined) {
+    const access = await getPenggunaAccessCondition(db, actorId)
+    if (access.scope === 'restricted') {
       await assertMember(db, actorId)
     }
 
     const conditions = []
-    if (accessCondition !== undefined) {
-      const accessibleUsers = db.select({ id: user.id }).from(user).where(accessCondition)
+    if (access.scope === 'restricted') {
+      const accessibleUsers = db.select({ id: user.id }).from(user).where(access.condition)
       conditions.push(inArray(pembiayaan.userId, accessibleUsers))
     }
     if (query.userId !== undefined) {
-      await assertPenggunaAccess(db, actorId, query.userId, { condition: accessCondition })
+      await assertPenggunaAccess(db, actorId, query.userId, access)
       conditions.push(eq(pembiayaan.userId, query.userId))
     }
     if (query.status !== 'all') {
@@ -166,7 +161,7 @@ export const PembiayaanService = {
       )
     }
     if (query.search) {
-      conditions.push(ilike(pembiayaan.kodeTransaksi, `%${query.search}%`))
+      conditions.push(ilike(pembiayaan.kodeTransaksi, escapeLikePattern(query.search)))
     }
 
     const whereCondition = and(...conditions)
@@ -320,15 +315,16 @@ export const PembiayaanService = {
 
   async deletePembiayaan(actorId: number, ids: PembiayaanModel.Delete['Body']['ids']) {
     await db.transaction(async (tx) => {
-      const accessCondition = await getPenggunaAccessCondition(tx, actorId)
-      const accessibleUsers = tx.select({ id: user.id }).from(user).where(accessCondition)
+      const access = await getPenggunaAccessCondition(tx, actorId)
+      const accessibleUsers =
+        access.scope === 'restricted' ? tx.select({ id: user.id }).from(user).where(access.condition) : undefined
       const deleted = await tx
         .delete(pembiayaan)
         .where(
           and(
             inArray(pembiayaan.id, ids),
             or(eq(pembiayaan.userId, actorId), eq(pembiayaan.createdBy, actorId)),
-            inArray(pembiayaan.userId, accessibleUsers),
+            accessibleUsers ? inArray(pembiayaan.userId, accessibleUsers) : undefined,
             eq(pembiayaan.statusApproved, 'pending'),
             isNull(pembiayaan.transferredAt),
           ),

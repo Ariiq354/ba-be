@@ -3,7 +3,14 @@ import type { UnwrapModels } from 'elysia'
 import { t } from 'elysia'
 
 import { ErrorSchema, ForbiddenSchema, SuccessSchema, UnauthorizedSchema, ValidationErrorSchema } from '#/libs/errors'
-import { positiveRupiahSchema, searchSchema } from '#/libs/schema'
+import {
+  MAX_TENOR_BULAN,
+  paginationSchema,
+  positiveRupiahSchema,
+  rupiahSchema,
+  searchSchema,
+  tanggalIsoSchema,
+} from '#/libs/schema'
 
 const pembiayaanResponseSchema = t.Object({
   id: t.Integer(),
@@ -39,8 +46,7 @@ const errorResponses = {
 
 export const Get = {
   Query: t.Object({
-    page: t.Integer({ minimum: 1, default: 1 }),
-    limit: t.Integer({ minimum: 1, maximum: 100, default: 10 }),
+    ...paginationSchema.properties,
     ...searchSchema.properties,
     statusPelunasan: t.UnionEnum(['all', 'belum_lunas', 'lunas'], { default: 'all' }),
   }),
@@ -75,10 +81,10 @@ export type OptionsGet = UnwrapModels<typeof OptionsGet>
 export const Post = {
   Body: t.Object({
     jumlahPokok: positiveRupiahSchema,
-    jumlahMargin: t.Integer({ minimum: 0, maximum: Number.MAX_SAFE_INTEGER, default: 0 }),
-    tanggalPembiayaan: t.Optional(t.String({ format: 'date' })),
-    jangkaWaktuBulan: t.Integer({ minimum: 1, maximum: 1200 }),
-    tujuan: t.String({ minLength: 1 }),
+    jumlahMargin: { ...rupiahSchema, default: 0 },
+    tanggalPembiayaan: t.Optional(tanggalIsoSchema),
+    jangkaWaktuBulan: t.Integer({ minimum: 1, maximum: MAX_TENOR_BULAN }),
+    tujuan: t.String({ minLength: 1, maxLength: 500 }),
   }),
   Response: { 201: SuccessSchema, ...errorResponses },
 } as const

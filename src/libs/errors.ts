@@ -95,6 +95,21 @@ export class PembiayaanNotFoundError extends HTTPError.id('PEMBIAYAAN_NOT_FOUND_
   }
 }
 
+export class ShuPeriodClosedError extends HTTPError.id('SHU_PERIOD_CLOSED_ERROR', 409) {
+  readonly tahun: number
+
+  constructor({ tahun }: { tahun: number }) {
+    super(`Periode tahun buku ${tahun} sudah ditutup karena SHU telah dibagikan`)
+    this.tahun = tahun
+  }
+}
+
+export class AmountOverflowError extends HTTPError.id('AMOUNT_OVERFLOW_ERROR', 400) {
+  constructor(message = 'Nilai saldo atau nominal melebihi batas maksimum yang didukung') {
+    super(message)
+  }
+}
+
 export const ErrorSchema = t.Object({
   type: t.String(),
   code: t.String(),

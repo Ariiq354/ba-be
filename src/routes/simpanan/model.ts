@@ -4,32 +4,34 @@ import { t } from 'elysia'
 
 import { PAYMENT_METHODS } from '#/libs/akun'
 import { ErrorSchema, ForbiddenSchema, SuccessSchema, UnauthorizedSchema, ValidationErrorSchema } from '#/libs/errors'
-import { jumlahSahamSchema, positiveRupiahSchema, searchSchema } from '#/libs/schema'
+import {
+  alasanPenolakanSchema,
+  databaseIdSchema,
+  deleteBulkSchema,
+  idParamsSchema,
+  jumlahSahamSchema,
+  keteranganSchema,
+  paginationSchema,
+  paymentMethodSchema,
+  positiveIntegerSahamSchema,
+  positiveRupiahSchema,
+  searchSchema,
+} from '#/libs/schema'
 
 import { SHARE_PAYMENT_METHODS } from './constants'
 
-const databaseIdSchema = t.Integer({ minimum: 1 })
-const positiveIntegerSchema = positiveRupiahSchema
-const idParamsSchema = t.Object({
-  id: databaseIdSchema,
+const mutasiPaymentMethodSchema = t.UnionEnum([...PAYMENT_METHODS, 'SHU'])
+const targetUserSchema = t.Optional({
+  ...databaseIdSchema,
+  description:
+    'Pemilik simpanan. Jika tidak dikirim, menggunakan pengguna yang login. Hanya admin atau PJ kelompok tujuan yang dapat mengajukan untuk pengguna lain.',
 })
-
-const paymentMethodSchema = t.UnionEnum(PAYMENT_METHODS)
-
-const nullableDescriptionSchema = t.Optional(t.Nullable(t.String()))
-const targetUserSchema = t.Optional(
-  t.Integer({
-    minimum: 1,
-    description:
-      'Pemilik simpanan. Jika tidak dikirim, menggunakan pengguna yang login. Hanya admin atau PJ kelompok tujuan yang dapat mengajukan untuk pengguna lain.',
-  }),
-)
 
 const mutasiResponseSchema = t.Object({
   id: t.Integer(),
   kodeTransaksi: t.String(),
   userId: t.Integer(),
-  metodePembayaran: paymentMethodSchema,
+  metodePembayaran: mutasiPaymentMethodSchema,
   jenisSimpanan: t.UnionEnum(['tabungan', 'saham']),
   jenisTransaksi: t.UnionEnum(['setoran', 'penarikan']),
   nilaiTransaksi: t.Integer(),
@@ -53,13 +55,11 @@ const mutasiResponseSchema = t.Object({
 
 export const SaldoGet = {
   Query: t.Object({
-    userId: t.Optional(
-      t.Integer({
-        minimum: 1,
-        description:
-          'Anggota pemilik saldo. Jika tidak dikirim, menggunakan pengguna yang login. Akses anggota lain dibatasi berdasarkan peran dan kelompok PJ.',
-      }),
-    ),
+    userId: t.Optional({
+      ...databaseIdSchema,
+      description:
+        'Anggota pemilik saldo. Jika tidak dikirim, menggunakan pengguna yang login. Akses anggota lain dibatasi berdasarkan peran dan kelompok PJ.',
+    }),
   }),
 
   Response: {
@@ -104,8 +104,7 @@ export type MonitoringGet = UnwrapModels<typeof MonitoringGet>
 
 export const MutasiGet = {
   Query: t.Object({
-    page: t.Integer({ minimum: 1, default: 1 }),
-    limit: t.Integer({ minimum: 1, maximum: 100, default: 10 }),
+    ...paginationSchema.properties,
     ...searchSchema.properties,
     userId: t.Optional(databaseIdSchema),
     status: t.UnionEnum(['all', 'pending', 'approved', 'rejected'], { default: 'all' }),
@@ -142,8 +141,8 @@ export const MutasiSetoranTabunganPost = {
   Body: t.Object({
     userId: targetUserSchema,
     metodePembayaran: paymentMethodSchema,
-    nilaiTransaksi: positiveIntegerSchema,
-    keterangan: nullableDescriptionSchema,
+    nilaiTransaksi: positiveRupiahSchema,
+    keterangan: keteranganSchema,
   }),
 
   Response: {
@@ -162,8 +161,8 @@ export const MutasiSetoranSahamPost = {
   Body: t.Object({
     userId: targetUserSchema,
     metodePembayaran: t.UnionEnum(SHARE_PAYMENT_METHODS),
-    jumlahSaham: positiveIntegerSchema,
-    keterangan: nullableDescriptionSchema,
+    jumlahSaham: positiveIntegerSahamSchema,
+    keterangan: keteranganSchema,
   }),
   Response: MutasiSetoranTabunganPost.Response,
 } as const
@@ -174,8 +173,8 @@ export const MutasiPenarikanPost = {
   Body: t.Object({
     userId: targetUserSchema,
     metodePembayaran: paymentMethodSchema,
-    nilaiTransaksi: positiveIntegerSchema,
-    keterangan: nullableDescriptionSchema,
+    nilaiTransaksi: positiveRupiahSchema,
+    keterangan: keteranganSchema,
   }),
 
   Response: {
@@ -191,9 +190,7 @@ export const MutasiPenarikanPost = {
 export type MutasiPenarikanPost = UnwrapModels<typeof MutasiPenarikanPost>
 
 export const MutasiDelete = {
-  Body: t.Object({
-    ids: t.Array(databaseIdSchema, { minItems: 1, uniqueItems: true }),
-  }),
+  Body: deleteBulkSchema,
   Response: {
     200: SuccessSchema,
     400: ErrorSchema,
@@ -224,7 +221,7 @@ export type MutasiByIdApprovePatch = UnwrapModels<typeof MutasiByIdApprovePatch>
 export const MutasiByIdRejectPatch = {
   Params: idParamsSchema,
   Body: t.Object({
-    alasanPenolakan: t.String(),
+    alasanPenolakan: alasanPenolakanSchema,
   }),
   Response: {
     200: SuccessSchema,

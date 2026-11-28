@@ -3,9 +3,8 @@ import type { UnwrapModels } from 'elysia'
 import { t } from 'elysia'
 
 import { ErrorSchema, ForbiddenSchema, SuccessSchema, UnauthorizedSchema, ValidationErrorSchema } from '#/libs/errors'
-import { positiveRupiahSchema, searchSchema } from '#/libs/schema'
+import { databaseIdSchema, paginationSchema, positiveRupiahSchema, searchSchema, tanggalIsoSchema } from '#/libs/schema'
 
-const databaseIdSchema = t.Integer({ minimum: 1 })
 const errorResponses = {
   400: ErrorSchema,
   401: UnauthorizedSchema,
@@ -17,8 +16,7 @@ const errorResponses = {
 
 export const Get = {
   Query: t.Object({
-    page: t.Integer({ minimum: 1, default: 1 }),
-    limit: t.Integer({ minimum: 1, maximum: 100, default: 10 }),
+    ...paginationSchema.properties,
     ...searchSchema.properties,
     pembiayaanEksternalId: t.Optional(databaseIdSchema),
   }),
@@ -52,8 +50,8 @@ export const Post = {
   Body: t.Object({
     pembiayaanEksternalId: databaseIdSchema,
     jumlahPembayaran: positiveRupiahSchema,
-    tanggalTransaksi: t.Optional(t.String({ format: 'date' })),
-    keterangan: t.Optional(t.String()),
+    tanggalTransaksi: t.Optional(tanggalIsoSchema),
+    keterangan: t.Optional(t.String({ maxLength: 1000 })),
   }),
   Response: { 201: SuccessSchema, ...errorResponses },
 } as const

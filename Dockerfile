@@ -6,7 +6,7 @@ WORKDIR /app
 COPY package.json package.json
 COPY bun.lock bun.lock
 
-RUN bun install
+RUN bun install --frozen-lockfile
 
 COPY tsconfig.json tsconfig.json
 
@@ -20,13 +20,15 @@ RUN bun build \
     --outfile server \
     src/index.ts
 
-FROM gcr.io/distroless/base
+FROM gcr.io/distroless/base-debian12:nonroot
 
 WORKDIR /app
 
 COPY --from=build /app/server server
 
 ENV NODE_ENV=production
+
+USER nonroot:nonroot
 
 CMD ["./server"]
 

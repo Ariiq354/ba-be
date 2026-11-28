@@ -2,8 +2,10 @@ import type { UnwrapModels } from 'elysia'
 
 import { t } from 'elysia'
 
-import { ErrorSchema, ForbiddenSchema, SuccessSchema, UnauthorizedSchema } from '#/libs/errors'
-import { deleteBulkSchema, idParamsSchema, paginationSchema, searchSchema } from '#/libs/schema'
+import { ErrorSchema, ForbiddenSchema, SuccessSchema, UnauthorizedSchema, ValidationErrorSchema } from '#/libs/errors'
+import { databaseIdSchema, deleteBulkSchema, idParamsSchema, paginationSchema, searchSchema } from '#/libs/schema'
+
+const namaTemplateSchema = t.String({ minLength: 1, maxLength: 255, pattern: '\\S' })
 
 export const OptionsGet = {
   Response: {
@@ -47,6 +49,7 @@ export const Get = {
     }),
     401: UnauthorizedSchema,
     403: ForbiddenSchema,
+    422: ValidationErrorSchema,
   },
 } as const
 
@@ -54,9 +57,9 @@ export type Get = UnwrapModels<typeof Get>
 
 export const Post = {
   Body: t.Object({
-    nama: t.String({ minLength: 1 }),
-    akunDebitId: t.Integer({ minimum: 1 }),
-    akunKreditId: t.Integer({ minimum: 1 }),
+    nama: namaTemplateSchema,
+    akunDebitId: databaseIdSchema,
+    akunKreditId: databaseIdSchema,
     isActive: t.Boolean({ default: true }),
   }),
   Response: {
@@ -65,6 +68,7 @@ export const Post = {
     401: UnauthorizedSchema,
     403: ForbiddenSchema,
     404: ErrorSchema,
+    422: ValidationErrorSchema,
   },
 } as const
 
@@ -74,9 +78,9 @@ export const ByIdPatch = {
   Params: idParamsSchema,
   Body: t.Partial(
     t.Object({
-      nama: t.String({ minLength: 1 }),
-      akunDebitId: t.Integer({ minimum: 1 }),
-      akunKreditId: t.Integer({ minimum: 1 }),
+      nama: namaTemplateSchema,
+      akunDebitId: databaseIdSchema,
+      akunKreditId: databaseIdSchema,
       isActive: t.Boolean(),
     }),
     { minProperties: 1 },
@@ -87,6 +91,7 @@ export const ByIdPatch = {
     401: UnauthorizedSchema,
     403: ForbiddenSchema,
     404: ErrorSchema,
+    422: ValidationErrorSchema,
   },
 } as const
 
@@ -99,6 +104,7 @@ export const Delete = {
     401: UnauthorizedSchema,
     403: ForbiddenSchema,
     404: ErrorSchema,
+    422: ValidationErrorSchema,
   },
 } as const
 

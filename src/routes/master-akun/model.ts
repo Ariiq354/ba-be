@@ -7,7 +7,7 @@ import { deleteBulkSchema, idParamsSchema, paginationSchema, searchSchema } from
 
 const kategoriAkunValues = ['aktiva', 'pasiva', 'pendapatan', 'biaya'] as const
 const normalBalanceValues = ['debit', 'kredit'] as const
-const nonEmptyStringSchema = t.String({ minLength: 1, pattern: '\\S' })
+const nonEmptyStringSchema = t.String({ minLength: 1, maxLength: 255, pattern: '\\S' })
 
 export const Get = {
   Query: t.Object({
@@ -31,6 +31,7 @@ export const Get = {
     }),
     401: UnauthorizedSchema,
     403: ForbiddenSchema,
+    422: ValidationErrorSchema,
   },
 } as const
 

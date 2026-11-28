@@ -9,7 +9,8 @@ import { shu } from '#/libs/database/schema/shu'
 import { pemindahbukuan, simpananRiwayat, simpananSaldo } from '#/libs/database/schema/simpanan'
 import { userProfile } from '#/libs/database/schema/users'
 import { getJakartaDate } from '#/libs/date'
-import { ForbiddenError } from '#/libs/errors'
+import { AmountOverflowError, ForbiddenError } from '#/libs/errors'
+import { getPenggunaAccessCondition } from '#/libs/penggunaAccess'
 import { lockBalances } from '#/libs/simpananBalance'
 import { allocateTransactionCode, allocateTransactionCodes } from '#/libs/transaction'
 
@@ -44,9 +45,10 @@ export const ShuService = {
     } satisfies ShuModel.MonitoringGet['Response'][200]
   },
 
-  async getShu(actor: { id: number; role?: string | null }, query: ShuModel.Get['Query']) {
-    const userId = query.userId ?? actor.id
-    if (userId !== actor.id && actor.role !== 'admin') {
+  async getShu(actorId: number, query: ShuModel.Get['Query']) {
+    const access = await getPenggunaAccessCondition(db, actorId)
+    const userId = query.userId ?? actorId
+    if (userId !== actorId && access.scope !== 'all') {
       throw new ForbiddenError()
     }
 
@@ -85,11 +87,18 @@ export const ShuService = {
   },
 
   async createShu(input: ShuModel.Post['Body']) {
+    const currentYear = Number(getJakartaDate().slice(0, 4))
+    if (input.tahun >= currentYear) {
+      throw new InvalidShuError('SHU hanya dapat dibagikan untuk tahun buku yang sudah berakhir')
+    }
+
     await db.transaction(
       async (tx) => {
-        // Lock before taking the repeatable-read snapshot, so concurrent saves see
-        // the previous save and cannot distribute the same year's profit twice.
+        // Lock before taking the repeatable-read snapshot, so concurrent saves and backdated
+        // journals serialize cleanly and cannot distribute the same year's profit twice.
         await tx.execute(sql`lock table ${shu} in share row exclusive mode`)
+        const yearLockKey = `shu-year:${input.tahun}`
+        await tx.execute(sql`select pg_advisory_xact_lock(hashtextextended(${yearLockKey}, 0))`)
         const existing = await tx.$count(shu, eq(shu.tahun, input.tahun))
         if (existing > 0) throw new ShuAlreadyExistsError()
 
@@ -222,6 +231,9 @@ export const ShuService = {
         throw new InvalidShuError('Data SHU berisi duplikasi anggota untuk tahun yang dipilih')
       }
       const totalShu = entries.reduce((total, entry) => total + entry.jumlahShuSaham + entry.jumlahShuTabungan, 0)
+      if (!Number.isSafeInteger(totalShu)) {
+        throw new AmountOverflowError()
+      }
       if (totalShu <= 0) {
         throw new InvalidShuError('Total SHU harus lebih besar dari nol')
       }
@@ -256,8 +268,14 @@ export const ShuService = {
 
       for (const [index, entry] of nonZeroEntries.entries()) {
         const nominal = entry.jumlahShuSaham + entry.jumlahShuTabungan
+        if (!Number.isSafeInteger(nominal)) {
+          throw new AmountOverflowError()
+        }
         const balance = balances.get(entry.idUser)!
         const saldoSetelahTransaksi = balance.saldoTabungan + nominal
+        if (!Number.isSafeInteger(saldoSetelahTransaksi)) {
+          throw new AmountOverflowError()
+        }
         riwayatRows.push({
           kodeTransaksi: simpananCodes[index]!,
           userId: entry.idUser,

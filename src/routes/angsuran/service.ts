@@ -2,7 +2,7 @@ import { and, desc, eq, ilike, inArray, or } from 'drizzle-orm'
 
 import { assertActiveAccounts, assertPaymentAccount, PAYMENT_ACCOUNTS } from '#/libs/akun'
 import { AkunId } from '#/libs/config'
-import { db } from '#/libs/database'
+import { db, escapeLikePattern } from '#/libs/database'
 import { user } from '#/libs/database/schema/auth'
 import { jurnal, jurnalDetail } from '#/libs/database/schema/jurnal'
 import { angsuran, pembiayaan } from '#/libs/database/schema/pembiayaan'
@@ -30,18 +30,18 @@ export const AngsuranService = {
   },
 
   async getAngsuran(actorId: number, query: AngsuranModel.Get['Query']) {
-    const accessCondition = await getPenggunaAccessCondition(db, actorId)
-    if (accessCondition !== undefined) {
+    const access = await getPenggunaAccessCondition(db, actorId)
+    if (access.scope === 'restricted') {
       await assertMember(db, actorId)
     }
 
     const conditions = []
-    if (accessCondition !== undefined) {
-      const accessibleUsers = db.select({ id: user.id }).from(user).where(accessCondition)
+    if (access.scope === 'restricted') {
+      const accessibleUsers = db.select({ id: user.id }).from(user).where(access.condition)
       conditions.push(inArray(pembiayaan.userId, accessibleUsers))
     }
     if (query.userId !== undefined) {
-      await assertPenggunaAccess(db, actorId, query.userId, { condition: accessCondition })
+      await assertPenggunaAccess(db, actorId, query.userId, access)
       conditions.push(eq(pembiayaan.userId, query.userId))
     }
     if (query.pembiayaanId !== undefined) {
@@ -51,7 +51,7 @@ export const AngsuranService = {
       conditions.push(eq(angsuran.statusApproved, query.status))
     }
     if (query.search) {
-      conditions.push(ilike(angsuran.kodeTransaksi, `%${query.search}%`))
+      conditions.push(ilike(angsuran.kodeTransaksi, escapeLikePattern(query.search)))
     }
 
     const whereCondition = and(...conditions)
@@ -104,11 +104,19 @@ export const AngsuranService = {
 
   async createAngsuran(actorId: number, data: AngsuranModel.Post['Body']) {
     await db.transaction(async (tx) => {
-      const [target] = await tx.select().from(pembiayaan).where(eq(pembiayaan.id, data.pembiayaanId)).for('update')
+      const access = await getPenggunaAccessCondition(tx, actorId)
+      const accessFilter =
+        access.scope === 'all'
+          ? eq(pembiayaan.id, data.pembiayaanId)
+          : and(
+              eq(pembiayaan.id, data.pembiayaanId),
+              inArray(pembiayaan.userId, tx.select({ id: user.id }).from(user).where(access.condition)),
+            )
+
+      const [target] = await tx.select().from(pembiayaan).where(accessFilter).for('update')
       if (!target) {
         throw new PembiayaanNotFoundError({ id: data.pembiayaanId })
       }
-      await assertPenggunaAccess(tx, actorId, target.userId)
       await assertMember(tx, target.userId)
       if (target.statusApproved !== 'approved') {
         throw new PembiayaanNotApprovedError()
@@ -138,12 +146,14 @@ export const AngsuranService = {
 
   async deleteAngsuran(actorId: number, ids: AngsuranModel.Delete['Body']['ids']) {
     await db.transaction(async (tx) => {
-      const accessCondition = await getPenggunaAccessCondition(tx, actorId)
-      const accessibleUsers = tx.select({ id: user.id }).from(user).where(accessCondition)
-      const accessiblePembiayaan = tx
-        .select({ id: pembiayaan.id })
-        .from(pembiayaan)
-        .where(inArray(pembiayaan.userId, accessibleUsers))
+      const access = await getPenggunaAccessCondition(tx, actorId)
+      const accessiblePembiayaan =
+        access.scope === 'restricted'
+          ? tx
+              .select({ id: pembiayaan.id })
+              .from(pembiayaan)
+              .where(inArray(pembiayaan.userId, tx.select({ id: user.id }).from(user).where(access.condition)))
+          : undefined
       const ownPembiayaan = tx.select({ id: pembiayaan.id }).from(pembiayaan).where(eq(pembiayaan.userId, actorId))
 
       const deleted = await tx
@@ -151,7 +161,7 @@ export const AngsuranService = {
         .where(
           and(
             inArray(angsuran.id, ids),
-            inArray(angsuran.pembiayaanId, accessiblePembiayaan),
+            accessiblePembiayaan ? inArray(angsuran.pembiayaanId, accessiblePembiayaan) : undefined,
             or(inArray(angsuran.pembiayaanId, ownPembiayaan), eq(angsuran.createdBy, actorId)),
             eq(angsuran.statusApproved, 'pending'),
           ),

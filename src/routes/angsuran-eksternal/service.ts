@@ -2,9 +2,10 @@ import { and, desc, eq, ilike, or, sql } from 'drizzle-orm'
 import { alias } from 'drizzle-orm/pg-core'
 
 import { AkunId } from '#/libs/config'
-import { db } from '#/libs/database'
+import { db, escapeLikePattern } from '#/libs/database'
 import { user } from '#/libs/database/schema/auth'
 import { angsuranEksternal, pembiayaanEksternal } from '#/libs/database/schema/pembiayaan-eksternal'
+import { assertShuYearOpen } from '#/libs/laporanKeuangan'
 import { roundProportion } from '#/libs/math'
 import {
   assertExternalAccounts,
@@ -18,31 +19,34 @@ import type * as AngsuranEksternalModel from './model'
 
 import { AngsuranEksternalExceedsRemainingError, InvalidAngsuranEksternalError } from './errors'
 
-const creator = alias(user, 'external_payment_creator')
-
 export const AngsuranEksternalService = {
   async getAngsuran(query: AngsuranEksternalModel.Get['Query']) {
+    const creator = alias(user, 'external_payment_creator')
     const conditions = []
     if (query.pembiayaanEksternalId !== undefined) {
       conditions.push(eq(angsuranEksternal.pembiayaanEksternalId, query.pembiayaanEksternalId))
     }
     if (query.search) {
+      const searchPattern = escapeLikePattern(query.search)
       conditions.push(
         or(
-          ilike(angsuranEksternal.kodeTransaksi, `%${query.search}%`),
-          ilike(pembiayaanEksternal.kodeTransaksi, `%${query.search}%`),
+          ilike(angsuranEksternal.kodeTransaksi, searchPattern),
+          ilike(pembiayaanEksternal.kodeTransaksi, searchPattern),
         ),
       )
     }
     const condition = and(...conditions)
+    const countQuery = query.search
+      ? db.$count(
+          db
+            .select({ id: angsuranEksternal.id })
+            .from(angsuranEksternal)
+            .innerJoin(pembiayaanEksternal, eq(pembiayaanEksternal.id, angsuranEksternal.pembiayaanEksternalId))
+            .where(condition),
+        )
+      : db.$count(angsuranEksternal, condition)
     const [total, rows] = await Promise.all([
-      db.$count(
-        db
-          .select({ id: angsuranEksternal.id })
-          .from(angsuranEksternal)
-          .innerJoin(pembiayaanEksternal, eq(pembiayaanEksternal.id, angsuranEksternal.pembiayaanEksternalId))
-          .where(condition),
-      ),
+      countQuery,
       db
         .select({
           id: angsuranEksternal.id,
@@ -77,6 +81,7 @@ export const AngsuranEksternalService = {
     const tanggalTransaksi = getExternalTransactionDate(data.tanggalTransaksi)
     const akunId = AkunId.BANKBSI
     await db.transaction(async (tx) => {
+      await assertShuYearOpen(tx, tanggalTransaksi)
       // Lock the contract before checking balances so concurrent payments cannot overpay it.
       const [target] = await tx
         .select()

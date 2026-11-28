@@ -1,4 +1,4 @@
-import Elysia, { HTTPError, status } from 'elysia'
+import Elysia, { status } from 'elysia'
 
 import { AuthMacro } from '#/plugins/macro'
 
@@ -133,8 +133,7 @@ export const SimpananRoutes = new Elysia({ prefix: 'simpanan', tags: ['Simpanan'
       response: SimpananModel.MutasiByIdRejectPatch.Response,
     },
     async ({ user, params, body }) => {
-      const result = await SimpananService.rejectMutasi(params.id, user.id, body.alasanPenolakan)
-      if (result instanceof HTTPError) return result
+      await SimpananService.rejectMutasi(params.id, user.id, body.alasanPenolakan)
       return status(200, { message: 'Success' })
     },
   )

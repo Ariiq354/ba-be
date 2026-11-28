@@ -1,4 +1,5 @@
-import { bigint, index, integer, snakeCase, timestamp, uniqueIndex } from 'drizzle-orm/pg-core'
+import { sql } from 'drizzle-orm'
+import { bigint, check, index, integer, snakeCase, timestamp, uniqueIndex } from 'drizzle-orm/pg-core'
 
 import { user } from './auth'
 
@@ -14,5 +15,10 @@ export const shu = snakeCase.table(
     tahun: integer().notNull(),
     dialihkanAt: timestamp({ withTimezone: true }),
   },
-  (table) => [uniqueIndex('shu_user_tahun_idx').on(table.idUser, table.tahun), index('shu_tahun_idx').on(table.tahun)],
+  (table) => [
+    check('shu_jumlah_check', sql`${table.jumlahShuSaham} >= 0 and ${table.jumlahShuTabungan} >= 0`),
+    check('shu_tahun_check', sql`${table.tahun} >= 1 and ${table.tahun} <= 9999`),
+    uniqueIndex('shu_user_tahun_idx').on(table.idUser, table.tahun),
+    index('shu_tahun_idx').on(table.tahun),
+  ],
 )

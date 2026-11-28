@@ -3,7 +3,7 @@ import type { UnwrapModels } from 'elysia'
 import { t } from 'elysia'
 
 import { ErrorSchema, ForbiddenSchema, SuccessSchema, UnauthorizedSchema, ValidationErrorSchema } from '#/libs/errors'
-import { deleteBulkSchema, idParamsSchema, paginationSchema, rupiahSchema } from '#/libs/schema'
+import { deleteBulkSchema, idParamsSchema, MAX_PERSEN_MARGIN, paginationSchema, rupiahSchema } from '#/libs/schema'
 
 export const Get = {
   Query: t.Object({
@@ -27,6 +27,7 @@ export const Get = {
     }),
     401: UnauthorizedSchema,
     403: ForbiddenSchema,
+    422: ValidationErrorSchema,
   },
 } as const
 
@@ -38,7 +39,7 @@ export const Post = {
     maxNominal: t.Nullable(rupiahSchema, {
       description: 'Null berarti tanpa batas maksimum (dan seterusnya).',
     }),
-    persenMarginTahun: t.Integer({ minimum: 0 }),
+    persenMarginTahun: t.Integer({ minimum: 0, maximum: MAX_PERSEN_MARGIN }),
     jaminan: t.UnionEnum(['TIDAK_ADA', 'ADA']),
     biayaAkad: rupiahSchema,
   }),
@@ -47,6 +48,7 @@ export const Post = {
     400: ErrorSchema,
     401: UnauthorizedSchema,
     403: ForbiddenSchema,
+    409: ErrorSchema,
     422: ValidationErrorSchema,
   },
 } as const
@@ -62,6 +64,7 @@ export const ByIdPatch = {
     401: UnauthorizedSchema,
     403: ForbiddenSchema,
     404: ErrorSchema,
+    409: ErrorSchema,
     422: ValidationErrorSchema,
   },
 } as const

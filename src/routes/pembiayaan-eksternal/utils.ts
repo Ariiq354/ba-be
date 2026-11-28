@@ -7,7 +7,7 @@ import { user } from '#/libs/database/schema/auth'
 import { angsuranEksternal, pembiayaanEksternal } from '#/libs/database/schema/pembiayaan-eksternal'
 
 const creator = alias(user, 'external_creator')
-const pembayaran = db
+export const pembayaran = db
   .select({
     pembiayaanId: angsuranEksternal.pembiayaanEksternalId,
     totalPembayaran: sql<number>`sum(${angsuranEksternal.jumlahPembayaran})`.mapWith(Number).as('total_pembayaran'),

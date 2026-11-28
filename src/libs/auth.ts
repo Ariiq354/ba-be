@@ -5,7 +5,7 @@ import { APIError, createAuthMiddleware, isAPIError } from 'better-auth/api'
 import { hashPassword } from 'better-auth/crypto'
 import { admin as adminPlugins, openAPI, username } from 'better-auth/plugins'
 import { defaultRoles, userAc } from 'better-auth/plugins/admin/access'
-import { and, eq, like } from 'drizzle-orm'
+import { and, eq, like, notExists } from 'drizzle-orm'
 
 import { AVATAR_MAX_SIZE, FRONTEND_ORIGINS } from './config'
 import { db } from './database'
@@ -41,12 +41,52 @@ export const auth = betterAuth({
             })
           }
 
+          if (!image.startsWith('avatar/') || image.includes('..')) {
+            throw APIError.from('BAD_REQUEST', {
+              code: 'INVALID_PROFILE_IMAGE',
+              message: 'File foto profil tidak valid atau sudah digunakan',
+            })
+          }
+
           const [pendingImage] = await db
-            .select({ publicId: files.publicId })
+            .select({
+              publicId: files.publicId,
+              mimeType: files.mimeType,
+              size: files.size,
+            })
             .from(files)
             .where(and(eq(files.publicId, image), eq(files.status, 'pending'), like(files.publicId, 'avatar/%')))
 
-          if (!pendingImage || !(await verifyUploadedFile(pendingImage.publicId, AVATAR_MAX_SIZE))) {
+          if (
+            !pendingImage ||
+            !(await verifyUploadedFile(pendingImage.publicId, {
+              maxSize: AVATAR_MAX_SIZE,
+              expectedMimeType: pendingImage.mimeType,
+              expectedSize: pendingImage.size,
+            }))
+          ) {
+            throw APIError.from('BAD_REQUEST', {
+              code: 'INVALID_PROFILE_IMAGE',
+              message: 'File foto profil tidak valid atau sudah digunakan',
+            })
+          }
+
+          const [claimedImage] = await db
+            .update(files)
+            .set({ status: 'success' })
+            .where(
+              and(
+                eq(files.publicId, pendingImage.publicId),
+                eq(files.status, 'pending'),
+                like(files.publicId, 'avatar/%'),
+                notExists(
+                  db.select({ id: schema.user.id }).from(schema.user).where(eq(schema.user.image, files.publicId)),
+                ),
+              ),
+            )
+            .returning({ publicId: files.publicId })
+
+          if (!claimedImage) {
             throw APIError.from('BAD_REQUEST', {
               code: 'INVALID_PROFILE_IMAGE',
               message: 'File foto profil tidak valid atau sudah digunakan',
@@ -56,26 +96,32 @@ export const auth = betterAuth({
           return {
             data: {
               ...user,
-              image: pendingImage.publicId,
+              image: claimedImage.publicId,
               banned: true,
               banReason: 'Pengguna belum terverifikasi',
               banExpires: null,
             },
           }
         },
-        after: async (createdUser) => {
-          if (!createdUser.image) return
-          await db
-            .update(files)
-            .set({ status: 'success' })
-            .where(
-              and(eq(files.publicId, createdUser.image), eq(files.status, 'pending'), like(files.publicId, 'avatar/%')),
-            )
-        },
       },
     },
   },
   hooks: {
+    before: createAuthMiddleware(async (ctx) => {
+      if (ctx.path === '/update-user') {
+        throw APIError.from('FORBIDDEN', {
+          code: 'USER_UPDATE_FORBIDDEN',
+          message: 'Gunakan endpoint profil untuk memperbarui data pengguna',
+        })
+      }
+
+      if (ctx.request && (ctx.path === '/open-api/generate-schema' || ctx.path === '/reference')) {
+        throw APIError.from('NOT_FOUND', {
+          code: 'NOT_FOUND',
+          message: 'Not Found',
+        })
+      }
+    }),
     after: createAuthMiddleware(async (ctx) => {
       if (
         (ctx.path !== '/sign-in/email' && ctx.path !== '/sign-in/username') ||
@@ -149,5 +195,5 @@ export const auth = betterAuth({
       partitioned: true,
     },
   },
-  plugins: [openAPI(), username(), adminPlugins({ roles }), expo()],
+  plugins: [openAPI({ disableDefaultReference: true }), username(), adminPlugins({ roles }), expo()],
 })

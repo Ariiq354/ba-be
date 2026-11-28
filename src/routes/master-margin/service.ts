@@ -7,6 +7,7 @@ import { ItemNotFoundError, ItemsNotFoundError } from '#/libs/errors'
 import type * as MasterMarginModel from './model'
 
 import { InvalidMarginRangeError } from './errors'
+import { assertNoMarginRangeOverlap } from './utils'
 
 export const MasterMarginService = {
   async createMargin(data: MasterMarginModel.Post['Body']) {
@@ -14,7 +15,10 @@ export const MasterMarginService = {
       throw new InvalidMarginRangeError()
     }
 
-    await db.insert(margin).values(data)
+    await db.transaction(async (tx) => {
+      await assertNoMarginRangeOverlap(tx, data.minNominal, data.maxNominal)
+      await tx.insert(margin).values(data)
+    })
   },
 
   async getPaginatedMargin(query: MasterMarginModel.Get['Query']) {
@@ -57,6 +61,7 @@ export const MasterMarginService = {
         throw new InvalidMarginRangeError()
       }
 
+      await assertNoMarginRangeOverlap(tx, nextMinNominal, nextMaxNominal, id)
       await tx.update(margin).set(data).where(eq(margin.id, id))
     })
   },

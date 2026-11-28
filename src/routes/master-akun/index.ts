@@ -1,4 +1,4 @@
-import Elysia, { HTTPError, status } from 'elysia'
+import Elysia, { status } from 'elysia'
 
 import { AuthMacro } from '#/plugins/macro'
 
@@ -24,8 +24,7 @@ export const MasterAkunRoutes = new Elysia({ prefix: 'master-akun', tags: ['Mast
       response: MasterAkunModel.Post.Response,
     },
     async ({ body }) => {
-      const result = await MasterAkunService.createAkun(body)
-      if (result instanceof HTTPError) return result
+      await MasterAkunService.createAkun(body)
       return status(201, { message: 'Success' })
     },
   )

@@ -2,7 +2,7 @@ import { and, asc, desc, eq, ilike, inArray, or, sql } from 'drizzle-orm'
 
 import { assertActiveAccounts, assertPaymentAccount, PAYMENT_ACCOUNTS } from '#/libs/akun'
 import { AkunId, HARGA_NOMINAL_SAHAM } from '#/libs/config'
-import { db } from '#/libs/database'
+import { db, escapeLikePattern } from '#/libs/database'
 import { user } from '#/libs/database/schema/auth'
 import { jurnal, jurnalDetail } from '#/libs/database/schema/jurnal'
 import { kelompok } from '#/libs/database/schema/kelompok'
@@ -11,6 +11,7 @@ import { simpananRiwayat, simpananSaldo } from '#/libs/database/schema/simpanan'
 import { userProfile } from '#/libs/database/schema/users'
 import { getJakartaDate } from '#/libs/date'
 import {
+  AmountOverflowError,
   HargaSahamNotFoundError,
   InsufficientBalanceError,
   InvalidRejectionReasonError,
@@ -19,7 +20,8 @@ import {
 } from '#/libs/errors'
 import { assertMember, assertPenggunaAccess, getPenggunaAccessCondition } from '#/libs/penggunaAccess'
 import { calculateSahamAmounts } from '#/libs/saham'
-import { getPendingSimpanan } from '#/libs/simpananBalance'
+import { MAX_JUMLAH_SAHAM } from '#/libs/schema'
+import { getPendingSimpanan, lockBalances } from '#/libs/simpananBalance'
 import { allocateTransactionCode } from '#/libs/transaction'
 
 import type * as SimpananModel from './model'
@@ -96,22 +98,22 @@ export const SimpananService = {
   },
 
   async getMutasi(actorId: number, query: SimpananModel.MutasiGet['Query']) {
-    const accessCondition = await getPenggunaAccessCondition(db, actorId)
+    const access = await getPenggunaAccessCondition(db, actorId)
 
-    if (accessCondition !== undefined) {
+    if (access.scope === 'restricted') {
       await assertMember(db, actorId)
     }
 
     const conditions = []
 
-    if (accessCondition !== undefined) {
-      const accessibleUsers = db.select({ id: user.id }).from(user).where(accessCondition)
+    if (access.scope === 'restricted') {
+      const accessibleUsers = db.select({ id: user.id }).from(user).where(access.condition)
 
       conditions.push(inArray(simpananRiwayat.userId, accessibleUsers))
     }
 
     if (query.userId !== undefined) {
-      await assertPenggunaAccess(db, actorId, query.userId, { condition: accessCondition })
+      await assertPenggunaAccess(db, actorId, query.userId, access)
       conditions.push(eq(simpananRiwayat.userId, query.userId))
     }
 
@@ -128,7 +130,7 @@ export const SimpananService = {
     }
 
     if (query.search) {
-      conditions.push(ilike(simpananRiwayat.kodeTransaksi, `%${query.search}%`))
+      conditions.push(ilike(simpananRiwayat.kodeTransaksi, escapeLikePattern(query.search)))
     }
 
     const whereCondition = and(...conditions)
@@ -175,7 +177,7 @@ export const SimpananService = {
     ])
     const data: SimpananModel.MutasiGet['Response'][200]['data'] = rows.map(({ akunId, ...row }) => ({
       ...row,
-      metodePembayaran: akunId === AkunId.KAS ? 'Tunai' : 'Transfer',
+      metodePembayaran: akunId === AkunId.KAS ? 'Tunai' : akunId === AkunId.LABARUGITAHUNBERJALAN ? 'SHU' : 'Transfer',
       approvedAt: row.approvedAt?.toISOString() ?? null,
       createdAt: row.createdAt.toISOString(),
     }))
@@ -284,17 +286,13 @@ export const SimpananService = {
       await assertPenggunaAccess(tx, actorId, userId)
       await assertMember(tx, userId)
 
-      await tx.insert(simpananSaldo).values({ userId }).onConflictDoNothing()
-      const [balance] = await tx
-        .select({ saldoTabungan: simpananSaldo.saldoTabungan })
-        .from(simpananSaldo)
-        .where(eq(simpananSaldo.userId, userId))
-        .for('update')
+      const balances = await lockBalances(tx, [userId])
+      const balance = balances.get(userId)!
 
       await assertPaymentAccount(tx, akunId)
 
       const pending = await getPendingSimpanan(tx, userId)
-      const available = (balance?.saldoTabungan ?? 0) - pending.penarikan - pending.pemindahbukuanTabungan
+      const available = balance.saldoTabungan - pending.penarikan - pending.pemindahbukuanTabungan
 
       if (available < nilaiTransaksi) {
         throw new InsufficientBalanceError()
@@ -326,8 +324,9 @@ export const SimpananService = {
 
   async deleteMutasi(actorId: number, ids: SimpananModel.MutasiDelete['Body']['ids']) {
     await db.transaction(async (tx) => {
-      const accessCondition = await getPenggunaAccessCondition(tx, actorId)
-      const accessibleUsers = tx.select({ id: user.id }).from(user).where(accessCondition)
+      const access = await getPenggunaAccessCondition(tx, actorId)
+      const accessibleUsers =
+        access.scope === 'restricted' ? tx.select({ id: user.id }).from(user).where(access.condition) : undefined
 
       const deleted = await tx
         .delete(simpananRiwayat)
@@ -335,7 +334,7 @@ export const SimpananService = {
           and(
             inArray(simpananRiwayat.id, ids),
             or(eq(simpananRiwayat.userId, actorId), eq(simpananRiwayat.createdBy, actorId)),
-            inArray(simpananRiwayat.userId, accessibleUsers),
+            accessibleUsers ? inArray(simpananRiwayat.userId, accessibleUsers) : undefined,
             eq(simpananRiwayat.statusApproved, 'pending'),
           ),
         )
@@ -364,15 +363,9 @@ export const SimpananService = {
         throw new MutasiSimpananAlreadyProcessedError({ id })
       }
 
-      await tx.insert(simpananSaldo).values({ userId: target.userId }).onConflictDoNothing()
-      const [balance] = await tx
-        .select({
-          saldoTabungan: simpananSaldo.saldoTabungan,
-          jumlahSaham: simpananSaldo.jumlahSaham,
-        })
-        .from(simpananSaldo)
-        .where(eq(simpananSaldo.userId, target.userId))
-        .for('update')
+      await assertMember(tx, target.userId)
+      const balances = await lockBalances(tx, [target.userId])
+      const balance = balances.get(target.userId)!
 
       let saldoSetelahTransaksi: number | null = null
       let jumlahSahamSetelahTransaksi: number | null = null
@@ -382,21 +375,27 @@ export const SimpananService = {
 
         if (target.jenisTransaksi === 'penarikan') {
           const otherPending = await getPendingSimpanan(tx, target.userId, { mutasiId: target.id })
-          const available = (balance?.saldoTabungan ?? 0) - otherPending.penarikan - otherPending.pemindahbukuanTabungan
+          const available = balance.saldoTabungan - otherPending.penarikan - otherPending.pemindahbukuanTabungan
 
           if (available < target.nilaiTransaksi) {
             throw new InsufficientBalanceError()
           }
 
-          nextSaldo = (balance?.saldoTabungan ?? 0) - target.nilaiTransaksi
+          nextSaldo = balance.saldoTabungan - target.nilaiTransaksi
         } else {
-          nextSaldo = (balance?.saldoTabungan ?? 0) + target.nilaiTransaksi
+          nextSaldo = balance.saldoTabungan + target.nilaiTransaksi
+        }
+        if (!Number.isSafeInteger(nextSaldo)) {
+          throw new AmountOverflowError()
         }
         saldoSetelahTransaksi = nextSaldo
 
         await tx.update(simpananSaldo).set({ saldoTabungan: nextSaldo }).where(eq(simpananSaldo.userId, target.userId))
       } else {
-        const nextJumlahSaham = (balance?.jumlahSaham ?? 0) + target.jumlahSaham
+        const nextJumlahSaham = balance.jumlahSaham + target.jumlahSaham
+        if (!Number.isFinite(nextJumlahSaham) || nextJumlahSaham > MAX_JUMLAH_SAHAM) {
+          throw new AmountOverflowError()
+        }
         jumlahSahamSetelahTransaksi = nextJumlahSaham
 
         await tx
@@ -411,11 +410,7 @@ export const SimpananService = {
       const requiredAccountIds =
         target.jenisSimpanan === 'tabungan'
           ? [target.akunId, AkunId.SIMPANANBERJANGKA]
-          : [
-              target.akunId,
-              AkunId.SAHAM50,
-              ...(target.hargaPerSaham === target.hargaNominalPerSaham ? [] : [AkunId.AGIOSAHAM]),
-            ]
+          : [target.akunId, AkunId.SAHAM50, ...(target.agioSaham > 0 ? [AkunId.AGIOSAHAM] : [])]
       await assertActiveAccounts(tx, requiredAccountIds)
 
       const [createdJournal] = await tx
@@ -470,7 +465,7 @@ export const SimpananService = {
           },
         ]
 
-        if (target.hargaPerSaham > target.hargaNominalPerSaham) {
+        if (target.agioSaham > 0 && target.hargaPerSaham > target.hargaNominalPerSaham) {
           details.push({
             jurnalId: createdJournal.id,
             akunId: AkunId.AGIOSAHAM,
@@ -478,7 +473,7 @@ export const SimpananService = {
             debit: 0,
             kredit: target.agioSaham,
           })
-        } else if (target.hargaPerSaham < target.hargaNominalPerSaham) {
+        } else if (target.agioSaham > 0 && target.hargaPerSaham < target.hargaNominalPerSaham) {
           details.push({
             jurnalId: createdJournal.id,
             akunId: AkunId.AGIOSAHAM,
@@ -513,7 +508,7 @@ export const SimpananService = {
     const rejectionReason = reason.trim()
 
     if (!rejectionReason) {
-      return new InvalidRejectionReasonError()
+      throw new InvalidRejectionReasonError()
     }
 
     await db.transaction(async (tx) => {

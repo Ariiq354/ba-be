@@ -1,8 +1,9 @@
 import { and, asc, eq, ilike, inArray, or } from 'drizzle-orm'
 
 import { SYSTEM_AKUN_IDS } from '#/libs/config'
-import { db } from '#/libs/database'
+import { db, escapeLikePattern } from '#/libs/database'
 import { akunKeuangan } from '#/libs/database/schema/akun'
+import { jurnalDetail } from '#/libs/database/schema/jurnal'
 import { templateTransaksi } from '#/libs/database/schema/master'
 import { ItemNotFoundError, ItemsNotFoundError } from '#/libs/errors'
 import { isForeignKeyViolation, isUniqueViolation } from '#/libs/pgcode'
@@ -24,7 +25,7 @@ export const MasterAkunService = {
       })
     } catch (error) {
       if (isUniqueViolation(error)) {
-        return new DuplicateKodeAkunError({ kodeAkun })
+        throw new DuplicateKodeAkunError({ kodeAkun })
       }
       throw error
     }
@@ -38,7 +39,7 @@ export const MasterAkunService = {
     }
 
     if (query.search) {
-      const searchPattern = `%${query.search}%`
+      const searchPattern = escapeLikePattern(query.search)
       conditions.push(or(ilike(akunKeuangan.kodeAkun, searchPattern), ilike(akunKeuangan.namaAkun, searchPattern)))
     }
 
@@ -87,16 +88,49 @@ export const MasterAkunService = {
         })
       }
 
-      if (
-        SYSTEM_AKUN_IDS.has(id) &&
-        (data.isActive === false ||
-          (data.kategori !== undefined && data.kategori !== existing.kategori) ||
-          (data.normalBalance !== undefined && data.normalBalance !== existing.normalBalance))
-      ) {
+      const kategoriChanged = data.kategori !== undefined && data.kategori !== existing.kategori
+      const normalBalanceChanged = data.normalBalance !== undefined && data.normalBalance !== existing.normalBalance
+
+      if (SYSTEM_AKUN_IDS.has(id) && (data.isActive === false || kategoriChanged || normalBalanceChanged)) {
         throw new SystemAkunProtectedError({
           ids: [id],
           message: `Akun sistem dengan ID '${id}' tidak dapat dinonaktifkan atau diubah kategori/saldo normalnya`,
         })
+      }
+
+      if (data.isActive === false) {
+        const [activeTemplate] = await tx
+          .select({ id: templateTransaksi.id })
+          .from(templateTransaksi)
+          .where(
+            and(
+              eq(templateTransaksi.isActive, true),
+              or(eq(templateTransaksi.akunDebitId, id), eq(templateTransaksi.akunKreditId, id)),
+            ),
+          )
+          .limit(1)
+
+        if (activeTemplate) {
+          throw new AkunUsedByTemplateError({
+            ids: [id],
+            message: `Akun dengan ID '${id}' masih digunakan oleh template transaksi aktif dan tidak dapat dinonaktifkan`,
+          })
+        }
+      }
+
+      if (kategoriChanged || normalBalanceChanged) {
+        const [usedInJournal] = await tx
+          .select({ id: jurnalDetail.id })
+          .from(jurnalDetail)
+          .where(eq(jurnalDetail.akunId, id))
+          .limit(1)
+
+        if (usedInJournal) {
+          throw new AkunInUseError({
+            ids: [id],
+            message: `Akun dengan ID '${id}' sudah memiliki riwayat jurnal sehingga kategori dan saldo normalnya tidak dapat diubah`,
+          })
+        }
       }
 
       try {

@@ -1,4 +1,4 @@
-import { inArray } from 'drizzle-orm'
+import { asc, inArray } from 'drizzle-orm'
 import { HTTPError } from 'elysia'
 
 import type { Transaction } from './database'
@@ -55,15 +55,13 @@ export async function assertExternalAccounts(tx: Transaction, akunId: number, ju
         ]
       : []),
   ]
+  const requiredIds = [...new Set(required.map((account) => account.id))].toSorted((a, b) => a - b)
   const accounts = await tx
     .select()
     .from(akunKeuangan)
-    .where(
-      inArray(
-        akunKeuangan.id,
-        required.map((account) => account.id),
-      ),
-    )
+    .where(inArray(akunKeuangan.id, requiredIds))
+    .orderBy(asc(akunKeuangan.id))
+    .for('share')
   for (const requirement of required) {
     const account = accounts.find((candidate) => candidate.id === requirement.id)
     if (
@@ -82,6 +80,26 @@ export async function recordExternalJournal(
   data: { kodeTransaksi: string; tanggalTransaksi: string; keterangan: string | null },
   details: Array<{ akunId: number; debit: number; kredit: number }>,
 ) {
+  if (
+    details.length < 2 ||
+    details.some(
+      (detail) =>
+        !Number.isSafeInteger(detail.debit) ||
+        !Number.isSafeInteger(detail.kredit) ||
+        detail.debit < 0 ||
+        detail.kredit < 0 ||
+        detail.debit > 0 === detail.kredit > 0,
+    )
+  ) {
+    throw new InvalidPembiayaanEksternalError('Detail jurnal pembiayaan eksternal tidak valid')
+  }
+
+  const totalDebit = details.reduce((total, detail) => total + detail.debit, 0)
+  const totalKredit = details.reduce((total, detail) => total + detail.kredit, 0)
+  if (!Number.isSafeInteger(totalDebit) || !Number.isSafeInteger(totalKredit) || totalDebit !== totalKredit) {
+    throw new InvalidPembiayaanEksternalError('Jurnal pembiayaan eksternal tidak seimbang')
+  }
+
   const [created] = await tx.insert(jurnal).values(data).returning({ id: jurnal.id })
   if (!created) {
     throw new Error('Jurnal pembiayaan eksternal gagal dibuat')

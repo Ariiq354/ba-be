@@ -2,8 +2,17 @@ import type { UnwrapModels } from 'elysia'
 
 import { t } from 'elysia'
 
-import { ErrorSchema, ForbiddenSchema, SuccessSchema, UnauthorizedSchema } from '#/libs/errors'
-import { positiveRupiahSchema, rupiahSchema } from '#/libs/schema'
+import { ErrorSchema, ForbiddenSchema, SuccessSchema, UnauthorizedSchema, ValidationErrorSchema } from '#/libs/errors'
+import {
+  databaseIdSchema,
+  deleteBulkSchema,
+  keteranganSchema,
+  paginationSchema,
+  positiveRupiahSchema,
+  rupiahSchema,
+  searchSchema,
+  tanggalIsoSchema,
+} from '#/libs/schema'
 
 const amountSchema = rupiahSchema
 
@@ -47,9 +56,8 @@ const jurnalResponseSchema = t.Object({
 
 export const Get = {
   Query: t.Object({
-    page: t.Integer({ minimum: 1, default: 1 }),
-    limit: t.Integer({ minimum: 1, maximum: 100, default: 10 }),
-    search: t.String({ default: '' }),
+    ...paginationSchema.properties,
+    ...searchSchema.properties,
   }),
 
   Response: {
@@ -59,6 +67,7 @@ export const Get = {
     }),
     401: UnauthorizedSchema,
     403: ForbiddenSchema,
+    422: ValidationErrorSchema,
   },
 } as const
 
@@ -83,6 +92,7 @@ export const NeracaGet = {
     }),
     401: UnauthorizedSchema,
     403: ForbiddenSchema,
+    422: ValidationErrorSchema,
   },
 } as const
 
@@ -109,6 +119,7 @@ export const LabaRugiGet = {
     }),
     401: UnauthorizedSchema,
     403: ForbiddenSchema,
+    422: ValidationErrorSchema,
   },
 } as const
 
@@ -116,15 +127,15 @@ export type LabaRugiGet = UnwrapModels<typeof LabaRugiGet>
 
 export const Post = {
   Body: t.Object({
-    tanggalTransaksi: t.String({ format: 'date' }),
-    keterangan: t.Optional(t.Nullable(t.String())),
+    tanggalTransaksi: tanggalIsoSchema,
+    keterangan: keteranganSchema,
     details: t.Array(
       t.Object({
-        akunId: t.Integer({ minimum: 1 }),
+        akunId: databaseIdSchema,
         debit: amountSchema,
         kredit: amountSchema,
       }),
-      { minItems: 2 },
+      { minItems: 2, maxItems: 500 },
     ),
   }),
 
@@ -134,6 +145,8 @@ export const Post = {
     401: UnauthorizedSchema,
     403: ForbiddenSchema,
     404: ErrorSchema,
+    409: ErrorSchema,
+    422: ValidationErrorSchema,
   },
 } as const
 
@@ -141,10 +154,10 @@ export type Post = UnwrapModels<typeof Post>
 
 export const TemplatePost = {
   Body: t.Object({
-    masterInputTransaksiId: t.Integer({ minimum: 1 }),
-    tanggalTransaksi: t.String({ format: 'date' }),
+    masterInputTransaksiId: databaseIdSchema,
+    tanggalTransaksi: tanggalIsoSchema,
     nominal: positiveRupiahSchema,
-    keterangan: t.Optional(t.Nullable(t.String())),
+    keterangan: keteranganSchema,
   }),
   Response: Post.Response,
 } as const
@@ -152,9 +165,7 @@ export const TemplatePost = {
 export type TemplatePost = UnwrapModels<typeof TemplatePost>
 
 export const Delete = {
-  Body: t.Object({
-    ids: t.Array(t.Integer({ minimum: 1 }), { minItems: 1 }),
-  }),
+  Body: deleteBulkSchema,
   Response: {
     200: SuccessSchema,
     400: ErrorSchema,
@@ -162,6 +173,7 @@ export const Delete = {
     403: ForbiddenSchema,
     404: ErrorSchema,
     409: ErrorSchema,
+    422: ValidationErrorSchema,
   },
 } as const
 

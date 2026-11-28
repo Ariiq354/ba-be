@@ -2,14 +2,22 @@ import type { UnwrapModels } from 'elysia'
 
 import { t } from 'elysia'
 
-import { PAYMENT_METHODS } from '#/libs/akun'
 import { ErrorSchema, ForbiddenSchema, SuccessSchema, UnauthorizedSchema, ValidationErrorSchema } from '#/libs/errors'
-import { positiveRupiahSchema, searchSchema } from '#/libs/schema'
+import {
+  alasanPenolakanSchema,
+  databaseIdSchema,
+  deleteBulkSchema,
+  idParamsSchema,
+  MAX_PERSEN_MARGIN,
+  MAX_TENOR_BULAN,
+  paginationSchema,
+  paymentMethodSchema,
+  positiveRupiahSchema,
+  searchSchema,
+} from '#/libs/schema'
 
-const databaseIdSchema = t.Integer({ minimum: 1 })
-const idParamsSchema = t.Object({ id: databaseIdSchema })
-const paymentMethodSchema = t.UnionEnum(PAYMENT_METHODS)
-const marginPercentSchema = t.Integer({ minimum: 0 })
+const marginPercentSchema = t.Integer({ minimum: 0, maximum: MAX_PERSEN_MARGIN })
+const tenorSchema = t.Integer({ minimum: 1, maximum: MAX_TENOR_BULAN })
 
 const pembiayaanResponseSchema = t.Object({
   id: t.Integer(),
@@ -48,8 +56,7 @@ const errorResponses = {
 
 export const Get = {
   Query: t.Object({
-    page: t.Integer({ minimum: 1, default: 1 }),
-    limit: t.Integer({ minimum: 1, maximum: 100, default: 10 }),
+    ...paginationSchema.properties,
     ...searchSchema.properties,
     userId: t.Optional(databaseIdSchema),
     status: t.UnionEnum(['all', 'pending', 'approved', 'rejected'], { default: 'all' }),
@@ -122,7 +129,7 @@ export type OptionsGet = UnwrapModels<typeof OptionsGet>
 export const SimulasiMarginPost = {
   Body: t.Object({
     jumlahPokok: t.Optional(positiveRupiahSchema),
-    jangkaWaktuBulan: t.Optional(t.Integer({ minimum: 1 })),
+    jangkaWaktuBulan: t.Optional(tenorSchema),
     persenMarginTahun: t.Optional({
       ...marginPercentSchema,
       description: 'Persen margin tahunan manual. Jika tidak dikirim, menggunakan master margin.',
@@ -141,16 +148,14 @@ export type SimulasiMarginPost = UnwrapModels<typeof SimulasiMarginPost>
 
 export const Post = {
   Body: t.Object({
-    userId: t.Optional(
-      t.Integer({
-        minimum: 1,
-        description:
-          'Pemilik pembiayaan. Default pengguna login. Pengajuan untuk anggota lain dibatasi peran dan kelompok PJ.',
-      }),
-    ),
+    userId: t.Optional({
+      ...databaseIdSchema,
+      description:
+        'Pemilik pembiayaan. Default pengguna login. Pengajuan untuk anggota lain dibatasi peran dan kelompok PJ.',
+    }),
     jumlahPokok: positiveRupiahSchema,
-    jangkaWaktuBulan: t.Integer({ minimum: 1 }),
-    tujuan: t.String({ minLength: 1 }),
+    jangkaWaktuBulan: tenorSchema,
+    tujuan: t.String({ minLength: 1, maxLength: 500 }),
     metodePembayaran: paymentMethodSchema,
     persenMarginTahun: t.Optional({
       ...marginPercentSchema,
@@ -163,7 +168,7 @@ export const Post = {
 export type Post = UnwrapModels<typeof Post>
 
 export const Delete = {
-  Body: t.Object({ ids: t.Array(databaseIdSchema, { minItems: 1, uniqueItems: true }) }),
+  Body: deleteBulkSchema,
   Response: { 200: SuccessSchema, ...errorResponses },
 } as const
 
@@ -190,7 +195,7 @@ export type ByIdTransferPatch = UnwrapModels<typeof ByIdTransferPatch>
 
 export const ByIdRejectPatch = {
   Params: idParamsSchema,
-  Body: t.Object({ alasanPenolakan: t.String({ minLength: 1 }) }),
+  Body: t.Object({ alasanPenolakan: alasanPenolakanSchema }),
   Response: ByIdApprovePatch.Response,
 } as const
 

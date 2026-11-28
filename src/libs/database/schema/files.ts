@@ -1,4 +1,5 @@
-import { index, integer, pgEnum, snakeCase, text } from 'drizzle-orm/pg-core'
+import { sql } from 'drizzle-orm'
+import { check, index, integer, pgEnum, snakeCase, text } from 'drizzle-orm/pg-core'
 
 import { createdUpdated } from './common'
 
@@ -15,5 +16,8 @@ export const files = snakeCase.table(
     status: fileStatusEnum().notNull().default('pending'),
     ...createdUpdated,
   },
-  (table) => [index('files_status_created_at_idx').on(table.status, table.createdAt)],
+  (table) => [
+    check('files_size_check', sql`${table.size} > 0`),
+    index('files_status_created_at_idx').on(table.status, table.createdAt),
+  ],
 )

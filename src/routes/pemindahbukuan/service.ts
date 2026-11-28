@@ -2,13 +2,14 @@ import { and, desc, eq, ilike, inArray, ne, or } from 'drizzle-orm'
 
 import { assertActiveAccounts } from '#/libs/akun'
 import { AkunId, HARGA_NOMINAL_SAHAM } from '#/libs/config'
-import { db } from '#/libs/database'
+import { db, escapeLikePattern } from '#/libs/database'
 import { user } from '#/libs/database/schema/auth'
 import { jurnal, jurnalDetail } from '#/libs/database/schema/jurnal'
 import { saham as hargaSaham } from '#/libs/database/schema/master'
 import { pemindahbukuan, simpananSaldo } from '#/libs/database/schema/simpanan'
 import { getJakartaDate } from '#/libs/date'
 import {
+  AmountOverflowError,
   ForbiddenError,
   HargaSahamNotFoundError,
   InvalidRejectionReasonError,
@@ -16,6 +17,7 @@ import {
 } from '#/libs/errors'
 import { assertMember, assertPenggunaAccess, getPenggunaAccessCondition } from '#/libs/penggunaAccess'
 import { calculateSahamAmounts } from '#/libs/saham'
+import { MAX_JUMLAH_SAHAM } from '#/libs/schema'
 import { lockBalances } from '#/libs/simpananBalance'
 import { allocateTransactionCode } from '#/libs/transaction'
 
@@ -47,8 +49,8 @@ export const PemindahbukuanService = {
   },
 
   async getPemindahbukuan(actorId: number, query: PemindahbukuanModel.Get['Query']) {
-    const accessCondition = await getPenggunaAccessCondition(db, actorId)
-    if (accessCondition !== undefined) {
+    const access = await getPenggunaAccessCondition(db, actorId)
+    if (access.scope === 'restricted') {
       if (query.tipePemindahbukuan === 'pembelian_kembali_saham') {
         throw new ForbiddenError()
       }
@@ -56,9 +58,9 @@ export const PemindahbukuanService = {
     }
 
     const conditions = []
-    if (accessCondition !== undefined) {
+    if (access.scope === 'restricted') {
       conditions.push(ne(pemindahbukuan.tipePemindahbukuan, 'pembelian_kembali_saham'))
-      const accessibleUsers = db.select({ id: user.id }).from(user).where(accessCondition)
+      const accessibleUsers = db.select({ id: user.id }).from(user).where(access.condition)
       conditions.push(
         or(
           inArray(pemindahbukuan.idUserSumber, accessibleUsers),
@@ -68,7 +70,7 @@ export const PemindahbukuanService = {
     }
 
     if (query.userId !== undefined) {
-      await assertPenggunaAccess(db, actorId, query.userId, { condition: accessCondition })
+      await assertPenggunaAccess(db, actorId, query.userId, access)
       conditions.push(or(eq(pemindahbukuan.idUserSumber, query.userId), eq(pemindahbukuan.idUserTujuan, query.userId)))
     }
 
@@ -79,7 +81,7 @@ export const PemindahbukuanService = {
       conditions.push(eq(pemindahbukuan.tipePemindahbukuan, query.tipePemindahbukuan))
     }
     if (query.search) {
-      conditions.push(ilike(pemindahbukuan.kodeTransaksi, `%${query.search}%`))
+      conditions.push(ilike(pemindahbukuan.kodeTransaksi, escapeLikePattern(query.search)))
     }
 
     const whereCondition = and(...conditions)
@@ -220,8 +222,9 @@ export const PemindahbukuanService = {
 
   async deletePemindahbukuan(actorId: number, ids: PemindahbukuanModel.Delete['Body']['ids']) {
     await db.transaction(async (tx) => {
-      const accessCondition = await getPenggunaAccessCondition(tx, actorId)
-      const accessibleUsers = tx.select({ id: user.id }).from(user).where(accessCondition)
+      const access = await getPenggunaAccessCondition(tx, actorId)
+      const accessibleUsers =
+        access.scope === 'restricted' ? tx.select({ id: user.id }).from(user).where(access.condition) : undefined
       const deleted = await tx
         .delete(pemindahbukuan)
         .where(
@@ -230,14 +233,10 @@ export const PemindahbukuanService = {
             or(
               eq(pemindahbukuan.idUserSumber, actorId),
               eq(pemindahbukuan.createdBy, actorId),
-              accessCondition === undefined
-                ? eq(pemindahbukuan.tipePemindahbukuan, 'pembelian_kembali_saham')
-                : undefined,
+              access.scope === 'all' ? eq(pemindahbukuan.tipePemindahbukuan, 'pembelian_kembali_saham') : undefined,
             ),
-            accessCondition === undefined
-              ? undefined
-              : ne(pemindahbukuan.tipePemindahbukuan, 'pembelian_kembali_saham'),
-            inArray(pemindahbukuan.idUserSumber, accessibleUsers),
+            access.scope === 'all' ? undefined : ne(pemindahbukuan.tipePemindahbukuan, 'pembelian_kembali_saham'),
+            accessibleUsers ? inArray(pemindahbukuan.idUserSumber, accessibleUsers) : undefined,
             eq(pemindahbukuan.statusApproved, 'pending'),
           ),
         )
@@ -297,17 +296,25 @@ export const PemindahbukuanService = {
       if (target.idUserTujuan !== null) {
         const destination = balances.get(target.idUserTujuan)!
         if (target.tipePemindahbukuan === 'tabungan_ke_tabungan') {
+          const nextSaldo = destination.saldoTabungan + target.nominal
+          if (!Number.isSafeInteger(nextSaldo)) {
+            throw new AmountOverflowError()
+          }
           await tx
             .update(simpananSaldo)
             .set({
-              saldoTabungan: destination.saldoTabungan + target.nominal,
+              saldoTabungan: nextSaldo,
             })
             .where(eq(simpananSaldo.userId, target.idUserTujuan))
         } else {
+          const nextJumlahSaham = destination.jumlahSaham + target.jumlahSaham
+          if (!Number.isFinite(nextJumlahSaham) || nextJumlahSaham > MAX_JUMLAH_SAHAM) {
+            throw new AmountOverflowError()
+          }
           await tx
             .update(simpananSaldo)
             .set({
-              jumlahSaham: destination.jumlahSaham + target.jumlahSaham,
+              jumlahSaham: nextJumlahSaham,
             })
             .where(eq(simpananSaldo.userId, target.idUserTujuan))
         }
@@ -329,16 +336,17 @@ export const PemindahbukuanService = {
         throw new Error('Jurnal gagal dibuat')
       }
 
-      const nominalTujuan =
-        target.tipePemindahbukuan === 'tabungan_ke_saham'
-          ? target.jumlahSaham * target.hargaNominalPerSaham
+      const sahamNominal =
+        target.tipePemindahbukuan === 'tabungan_ke_saham' || isBuyback
+          ? calculateSahamAmounts(target.jumlahSaham, target.hargaPerSaham, target.hargaNominalPerSaham).nilaiNominal
           : target.nominal
+      const nominalTujuan = target.tipePemindahbukuan === 'tabungan_ke_saham' ? sahamNominal : target.nominal
       const details = [
         {
           jurnalId: createdJournal.id,
           akunId: target.akunIdSumber,
           userId: target.idUserSumber,
-          debit: isBuyback ? target.jumlahSaham * target.hargaNominalPerSaham : target.nominal,
+          debit: isBuyback ? sahamNominal : target.nominal,
           kredit: 0,
         },
         {
@@ -381,7 +389,7 @@ export const PemindahbukuanService = {
   ) {
     const rejectionReason = reason.trim()
     if (!rejectionReason) {
-      return new InvalidRejectionReasonError()
+      throw new InvalidRejectionReasonError()
     }
 
     await db.transaction(async (tx) => {
