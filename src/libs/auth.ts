@@ -22,6 +22,7 @@ const roles = {
 
 export const auth = betterAuth({
   trustedOrigins: FRONTEND_ORIGINS,
+  rateLimit: { enabled: false },
   database: drizzleAdapter(db, {
     provider: 'pg',
     schema: {

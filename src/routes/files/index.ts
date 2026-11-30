@@ -30,11 +30,8 @@ export const FilesRoutes = new Elysia({ prefix: 'files', tags: ['Files'] })
       body: FilesModel.PresignedPost.Body,
       response: FilesModel.PresignedPost.Response,
     },
-    async ({ body, request, server }) => {
-      const result = await FilesService.generatePresignedUpload(body, {
-        headers: request.headers,
-        socketIp: server?.requestIP(request)?.address ?? null,
-      })
+    async ({ body, request }) => {
+      const result = await FilesService.generatePresignedUpload(body, request.headers)
       return status(201, result)
     },
   )

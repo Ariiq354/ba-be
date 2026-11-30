@@ -1,6 +1,4 @@
 import { and, asc, eq, inArray, like, lte, notExists, notInArray, or } from 'drizzle-orm'
-import ipaddr from 'ipaddr.js'
-import process from 'node:process'
 
 import { auth } from '#/libs/auth'
 import { db } from '#/libs/database'
@@ -21,8 +19,6 @@ import {
   PENDING_FILE_MAX_AGE_MS,
   PRESIGNED_RATE_LIMIT_MAX_ENTRIES,
   PRESIGNED_URL_EXPIRY_SECONDS,
-  PUBLIC_PRESIGNED_RATE_LIMIT_MAX,
-  PUBLIC_PRESIGNED_RATE_LIMIT_WINDOW_MS,
   PUBLIC_PRESIGNED_URL_EXPIRY_SECONDS,
   UPLOAD_CONFIG,
 } from './config'
@@ -38,16 +34,12 @@ interface RateLimitBucket {
   resetAt: number
 }
 
-const PROXY_IP_RANGES = new Set(['loopback', 'private', 'carrierGradeNat', 'linkLocal', 'uniqueLocal'])
 const presignedRateLimitBuckets = new Map<string, RateLimitBucket>()
 
 export const FilesService = {
-  async generatePresignedUpload(
-    input: FilesModel.PresignedPost['Body'],
-    context: { headers: Headers; socketIp: string | null },
-  ) {
+  async generatePresignedUpload(input: FilesModel.PresignedPost['Body'], headers: Headers) {
     const session = await auth.api.getSession({
-      headers: context.headers,
+      headers,
       query: {
         disableCookieCache: true,
       },
@@ -61,61 +53,31 @@ export const FilesService = {
       throw new UnauthorizedError()
     }
 
-    let bucketKey: string
-    let maxRequests: number
-    let windowMs: number
-
     if (session) {
-      bucketKey = `user:${session.user.id}`
-      maxRequests = AUTH_PRESIGNED_RATE_LIMIT_MAX
-      windowMs = AUTH_PRESIGNED_RATE_LIMIT_WINDOW_MS
-    } else {
-      const rawSocketIp = context.socketIp?.trim() || null
-      const parsedSocketIp = rawSocketIp && ipaddr.isValid(rawSocketIp) ? ipaddr.process(rawSocketIp) : null
-      const behindProxy =
-        rawSocketIp === null || (parsedSocketIp !== null && PROXY_IP_RANGES.has(parsedSocketIp.range()))
-
-      let clientIp = parsedSocketIp?.toString() ?? rawSocketIp ?? 'unknown'
-      if (behindProxy) {
-        const cfIp =
-          process.env.TRUST_CLOUDFLARE === 'true' ? context.headers.get('cf-connecting-ip')?.trim() : undefined
-        const forwarded = context.headers.get('x-forwarded-for')
-        const lastForwardedIp = forwarded
-          ?.split(',')
-          .map((entry) => entry.trim())
-          .findLast(Boolean)
-        const realIp = context.headers.get('x-real-ip')?.trim()
-
-        clientIp = cfIp || lastForwardedIp || realIp || clientIp
-      }
-
-      bucketKey = `public:${clientIp}`
-      maxRequests = PUBLIC_PRESIGNED_RATE_LIMIT_MAX
-      windowMs = PUBLIC_PRESIGNED_RATE_LIMIT_WINDOW_MS
-    }
-
-    const now = Date.now()
-    if (presignedRateLimitBuckets.size >= PRESIGNED_RATE_LIMIT_MAX_ENTRIES) {
-      for (const [key, entry] of presignedRateLimitBuckets) {
-        if (entry.resetAt <= now) {
-          presignedRateLimitBuckets.delete(key)
-        }
-      }
+      const userId = session.user.id
+      const now = Date.now()
       if (presignedRateLimitBuckets.size >= PRESIGNED_RATE_LIMIT_MAX_ENTRIES) {
-        const oldestKey = presignedRateLimitBuckets.keys().next().value
-        if (oldestKey !== undefined) {
-          presignedRateLimitBuckets.delete(oldestKey)
+        for (const [id, entry] of presignedRateLimitBuckets) {
+          if (entry.resetAt <= now) {
+            presignedRateLimitBuckets.delete(id)
+          }
+        }
+        if (presignedRateLimitBuckets.size >= PRESIGNED_RATE_LIMIT_MAX_ENTRIES) {
+          const oldestUserId = presignedRateLimitBuckets.keys().next().value
+          if (oldestUserId !== undefined) {
+            presignedRateLimitBuckets.delete(oldestUserId)
+          }
         }
       }
-    }
 
-    const existingBucket = presignedRateLimitBuckets.get(bucketKey)
-    if (!existingBucket || existingBucket.resetAt <= now) {
-      presignedRateLimitBuckets.set(bucketKey, { count: 1, resetAt: now + windowMs })
-    } else if (existingBucket.count >= maxRequests) {
-      throw new TooManyPresignedRequestsError()
-    } else {
-      existingBucket.count++
+      const existingBucket = presignedRateLimitBuckets.get(userId)
+      if (!existingBucket || existingBucket.resetAt <= now) {
+        presignedRateLimitBuckets.set(userId, { count: 1, resetAt: now + AUTH_PRESIGNED_RATE_LIMIT_WINDOW_MS })
+      } else if (existingBucket.count >= AUTH_PRESIGNED_RATE_LIMIT_MAX) {
+        throw new TooManyPresignedRequestsError()
+      } else {
+        existingBucket.count++
+      }
     }
 
     const dirConfig = UPLOAD_CONFIG.get(input.dir)
