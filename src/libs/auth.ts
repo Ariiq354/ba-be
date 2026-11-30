@@ -5,14 +5,12 @@ import { APIError, createAuthMiddleware, isAPIError } from 'better-auth/api'
 import { hashPassword } from 'better-auth/crypto'
 import { admin as adminPlugins, openAPI, username } from 'better-auth/plugins'
 import { defaultRoles, userAc } from 'better-auth/plugins/admin/access'
-import { and, eq, like, notExists } from 'drizzle-orm'
 
-import { AVATAR_MAX_SIZE, FRONTEND_ORIGINS } from './config'
+import { FRONTEND_ORIGINS } from './config'
 import { db } from './database'
 import { relations } from './database/relations'
 import * as schema from './database/schema/auth'
-import { files } from './database/schema/files'
-import { verifyUploadedFile } from './file'
+import { claimPendingAvatar, verifyPendingAvatar } from './file'
 import { isLegacyPasswordHash, verifyPassword } from './password'
 
 const roles = {
@@ -42,51 +40,7 @@ export const auth = betterAuth({
             })
           }
 
-          if (!image.startsWith('avatar/') || image.includes('..')) {
-            throw APIError.from('BAD_REQUEST', {
-              code: 'INVALID_PROFILE_IMAGE',
-              message: 'File foto profil tidak valid atau sudah digunakan',
-            })
-          }
-
-          const [pendingImage] = await db
-            .select({
-              publicId: files.publicId,
-              mimeType: files.mimeType,
-              size: files.size,
-            })
-            .from(files)
-            .where(and(eq(files.publicId, image), eq(files.status, 'pending'), like(files.publicId, 'avatar/%')))
-
-          if (
-            !pendingImage ||
-            !(await verifyUploadedFile(pendingImage.publicId, {
-              maxSize: AVATAR_MAX_SIZE,
-              expectedMimeType: pendingImage.mimeType,
-              expectedSize: pendingImage.size,
-            }))
-          ) {
-            throw APIError.from('BAD_REQUEST', {
-              code: 'INVALID_PROFILE_IMAGE',
-              message: 'File foto profil tidak valid atau sudah digunakan',
-            })
-          }
-
-          const [claimedImage] = await db
-            .update(files)
-            .set({ status: 'success' })
-            .where(
-              and(
-                eq(files.publicId, pendingImage.publicId),
-                eq(files.status, 'pending'),
-                like(files.publicId, 'avatar/%'),
-                notExists(
-                  db.select({ id: schema.user.id }).from(schema.user).where(eq(schema.user.image, files.publicId)),
-                ),
-              ),
-            )
-            .returning({ publicId: files.publicId })
-
+          const claimedImage = (await verifyPendingAvatar(image)) ? await claimPendingAvatar(db, image) : undefined
           if (!claimedImage) {
             throw APIError.from('BAD_REQUEST', {
               code: 'INVALID_PROFILE_IMAGE',
@@ -97,7 +51,7 @@ export const auth = betterAuth({
           return {
             data: {
               ...user,
-              image: claimedImage.publicId,
+              image: claimedImage,
               banned: true,
               banReason: 'Pengguna belum terverifikasi',
               banExpires: null,
@@ -198,3 +152,10 @@ export const auth = betterAuth({
   },
   plugins: [openAPI({ disableDefaultReference: true }), username(), adminPlugins({ roles }), expo()],
 })
+
+export function getFreshSession(headers: Headers) {
+  return auth.api.getSession({
+    headers,
+    query: { disableCookieCache: true },
+  })
+}

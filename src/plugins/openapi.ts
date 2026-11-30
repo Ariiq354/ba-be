@@ -1,3 +1,4 @@
+import type { ElysiaOpenAPIConfig } from '@elysia/openapi'
 import type { Elysia } from 'elysia'
 
 import { openapi } from '@elysia/openapi'
@@ -17,33 +18,16 @@ function safeCompare(a: string, b: string): boolean {
   return timingSafeEqual(bufA, bufB)
 }
 
-let apischema: ReturnType<typeof auth.api.generateOpenAPISchema>
-const getSchema = async () => (apischema ??= auth.api.generateOpenAPISchema())
+const { components, paths: authPaths } = await auth.api.generateOpenAPISchema()
+const paths: typeof authPaths = {}
 
-export const OpenAPI = {
-  getPaths: (prefix = '/api/auth') =>
-    getSchema().then(({ paths }) => {
-      const reference: typeof paths = Object.create(null)
-
-      for (const path of Object.keys(paths)) {
-        const key = prefix + path
-        reference[key] = paths[path]!
-
-        for (const method of Object.keys(paths[path]!)) {
-          const operation = (reference[key] as any)[method]
-
-          operation.tags = ['Better Auth']
-        }
-      }
-
-      return reference
-    }) as Promise<any>,
-  components: getSchema().then(({ components }) => components) as Promise<any>,
-} as const
-
-const authDocumentation = {
-  components: await OpenAPI.components,
-  paths: await OpenAPI.getPaths(),
+for (const [path, methods] of Object.entries(authPaths)) {
+  for (const operation of Object.values(methods)) {
+    if (operation) {
+      operation.tags = ['Better Auth']
+    }
+  }
+  paths[`/api/auth${path}`] = methods
 }
 
 // OpenAPI captures its host app; a separate Elysia instance cannot see sibling routes.
@@ -95,7 +79,8 @@ export const OpenApiPlugin = (app: Elysia) =>
             version: '1.0.0',
             description: 'Berkah Amanah Backend API',
           },
-          ...authDocumentation,
-        },
+          components,
+          paths,
+        } as ElysiaOpenAPIConfig['documentation'],
       }),
     )

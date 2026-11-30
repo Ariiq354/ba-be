@@ -1,23 +1,8 @@
-import { AVATAR_MAX_SIZE } from '#/libs/config'
-
-export interface FileDirConfig {
-  maxSize: number
-  extensionByMimeType: Map<string, string>
-}
-
-export const UPLOAD_CONFIG = new Map<string, FileDirConfig>([
-  [
-    'avatar',
-    {
-      maxSize: AVATAR_MAX_SIZE,
-      extensionByMimeType: new Map([
-        ['image/jpeg', 'jpg'],
-        ['image/jpg', 'jpg'],
-        ['image/png', 'png'],
-        ['image/webp', 'webp'],
-      ]),
-    },
-  ],
+export const AVATAR_EXTENSIONS_BY_MIME = new Map([
+  ['image/jpeg', 'jpg'],
+  ['image/jpg', 'jpg'],
+  ['image/png', 'png'],
+  ['image/webp', 'webp'],
 ])
 
 export const PRESIGNED_URL_EXPIRY_SECONDS = 5 * 60

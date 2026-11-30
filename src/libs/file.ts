@@ -2,11 +2,15 @@ import type { S3Stats } from 'bun'
 
 import { AwsClient } from 'aws4fetch'
 import { S3Client } from 'bun'
-import { and, eq } from 'drizzle-orm'
+import { and, eq, like, notExists } from 'drizzle-orm'
 import { fileTypeFromBuffer } from 'file-type'
 import process from 'node:process'
 
+import type { Transaction } from './database'
+
+import { AVATAR_MAX_SIZE } from './config'
 import { db } from './database'
+import { user } from './database/schema/auth'
 import { files } from './database/schema/files'
 
 const S3_REGION = 'auto'
@@ -26,7 +30,7 @@ function normalizeMimeType(mimeType: string) {
   return normalized === 'image/jpg' ? 'image/jpeg' : normalized
 }
 
-export interface PresignedUploadOptions {
+interface PresignedUploadOptions {
   expiresIn: number
   contentType: string
   contentLength: number
@@ -67,60 +71,64 @@ export async function generatePresignedPutUrl(path: string, options: PresignedUp
   return signedRequest.url
 }
 
-export async function statFile(path: string): Promise<S3Stats | null> {
+export async function verifyPendingAvatar(publicId: string) {
+  if (!publicId.startsWith('avatar/') || publicId.includes('..')) {
+    return false
+  }
+
+  const [pendingFile] = await db
+    .select({ publicId: files.publicId, mimeType: files.mimeType, size: files.size })
+    .from(files)
+    .where(and(eq(files.publicId, publicId), eq(files.status, 'pending'), like(files.publicId, 'avatar/%')))
+  if (!pendingFile) {
+    return false
+  }
+
+  let stats: S3Stats
   try {
-    return await s3.stat(path)
+    stats = await s3.stat(pendingFile.publicId)
   } catch {
-    return null
-  }
-}
-
-export interface VerifyUploadedFileOptions {
-  maxSize: number
-  expectedMimeType?: string
-  expectedSize?: number
-}
-
-export async function verifyUploadedFile(publicId: string, options: VerifyUploadedFileOptions): Promise<boolean> {
-  const stats = await statFile(publicId)
-  if (!stats) {
     return false
   }
 
-  const expectedMime = options.expectedMimeType === undefined ? undefined : normalizeMimeType(options.expectedMimeType)
-  const invalidSize =
-    stats.size <= 0 ||
-    stats.size > options.maxSize ||
-    (options.expectedSize !== undefined && stats.size !== options.expectedSize)
-  const invalidMime = expectedMime !== undefined && normalizeMimeType(stats.type) !== expectedMime
-
-  if (invalidSize || invalidMime) {
-    await db
-      .update(files)
-      .set({ status: 'pending_delete' })
-      .where(and(eq(files.publicId, publicId), eq(files.status, 'pending')))
-    return false
-  }
-
-  if (expectedMime !== undefined) {
+  const expectedMime = normalizeMimeType(pendingFile.mimeType)
+  const validSize = stats.size > 0 && stats.size <= AVATAR_MAX_SIZE && stats.size === pendingFile.size
+  if (validSize && normalizeMimeType(stats.type) === expectedMime) {
     let headerBytes: Uint8Array
     try {
-      headerBytes = await s3.file(publicId).slice(0, MAGIC_BYTES_READ_LENGTH).bytes()
+      headerBytes = await s3.file(pendingFile.publicId).slice(0, MAGIC_BYTES_READ_LENGTH).bytes()
     } catch {
       return false
     }
 
     const detected = await fileTypeFromBuffer(headerBytes)
-    if (!detected || normalizeMimeType(detected.mime) !== expectedMime) {
-      await db
-        .update(files)
-        .set({ status: 'pending_delete' })
-        .where(and(eq(files.publicId, publicId), eq(files.status, 'pending')))
-      return false
+    if (detected && normalizeMimeType(detected.mime) === expectedMime) {
+      return true
     }
   }
 
-  return true
+  await db
+    .update(files)
+    .set({ status: 'pending_delete' })
+    .where(and(eq(files.publicId, pendingFile.publicId), eq(files.status, 'pending')))
+  return false
+}
+
+export async function claimPendingAvatar(connection: typeof db | Transaction, publicId: string) {
+  const [claimedAvatar] = await connection
+    .update(files)
+    .set({ status: 'success' })
+    .where(
+      and(
+        eq(files.publicId, publicId),
+        eq(files.status, 'pending'),
+        like(files.publicId, 'avatar/%'),
+        notExists(connection.select({ id: user.id }).from(user).where(eq(user.image, files.publicId))),
+      ),
+    )
+    .returning({ publicId: files.publicId })
+
+  return claimedAvatar?.publicId
 }
 
 export async function deleteFiles(paths: string[]) {

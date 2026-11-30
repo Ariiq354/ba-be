@@ -1,6 +1,7 @@
 import { and, asc, eq, inArray, like, lte, notExists, notInArray, or } from 'drizzle-orm'
 
-import { auth } from '#/libs/auth'
+import { getFreshSession } from '#/libs/auth'
+import { AVATAR_MAX_SIZE } from '#/libs/config'
 import { db } from '#/libs/database'
 import { user } from '#/libs/database/schema/auth'
 import { files } from '#/libs/database/schema/files'
@@ -13,6 +14,7 @@ import type * as FilesModel from './model'
 import {
   AUTH_PRESIGNED_RATE_LIMIT_MAX,
   AUTH_PRESIGNED_RATE_LIMIT_WINDOW_MS,
+  AVATAR_EXTENSIONS_BY_MIME,
   CLEANUP_BATCH_SIZE,
   CLEANUP_MAX_BATCHES,
   CLEANUP_MAX_FAILURES,
@@ -20,7 +22,6 @@ import {
   PRESIGNED_RATE_LIMIT_MAX_ENTRIES,
   PRESIGNED_URL_EXPIRY_SECONDS,
   PUBLIC_PRESIGNED_URL_EXPIRY_SECONDS,
-  UPLOAD_CONFIG,
 } from './config'
 import {
   FileTooLargeError,
@@ -38,12 +39,7 @@ const presignedRateLimitBuckets = new Map<string, RateLimitBucket>()
 
 export const FilesService = {
   async generatePresignedUpload(input: FilesModel.PresignedPost['Body'], headers: Headers) {
-    const session = await auth.api.getSession({
-      headers,
-      query: {
-        disableCookieCache: true,
-      },
-    })
+    const session = await getFreshSession(headers)
 
     if (session && isUserBanned(session.user)) {
       throw new ForbiddenError()
@@ -80,19 +76,17 @@ export const FilesService = {
       }
     }
 
-    const dirConfig = UPLOAD_CONFIG.get(input.dir)
-
-    if (!dirConfig) {
+    if (input.dir !== 'avatar') {
       throw new InvalidUploadDirectoryError()
     }
 
-    if (input.filesize > dirConfig.maxSize) {
+    if (input.filesize > AVATAR_MAX_SIZE) {
       throw new FileTooLargeError({
-        maxSizeMb: dirConfig.maxSize / 1024 / 1024,
+        maxSizeMb: AVATAR_MAX_SIZE / 1024 / 1024,
       })
     }
 
-    const extension = dirConfig.extensionByMimeType.get(input.fileType)
+    const extension = AVATAR_EXTENSIONS_BY_MIME.get(input.fileType)
     if (!extension) {
       throw new UnsupportedFileTypeError()
     }

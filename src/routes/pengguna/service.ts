@@ -1,6 +1,5 @@
-import { and, asc, desc, eq, ilike, isNotNull, isNull, like, ne, notExists, or, sql } from 'drizzle-orm'
+import { and, asc, desc, eq, ilike, isNotNull, isNull, like, ne, or, sql } from 'drizzle-orm'
 
-import { AVATAR_MAX_SIZE } from '#/libs/config'
 import { db, escapeLikePattern } from '#/libs/database'
 import { user } from '#/libs/database/schema/auth'
 import { files } from '#/libs/database/schema/files'
@@ -9,7 +8,7 @@ import { userProfile } from '#/libs/database/schema/users'
 import { kecamatan, kelurahan, kota, provinsi } from '#/libs/database/schema/wilayah'
 import { getJakartaDate } from '#/libs/date'
 import { ItemNotFoundError, logUnhandledError } from '#/libs/errors'
-import { deleteFiles, verifyUploadedFile } from '#/libs/file'
+import { claimPendingAvatar, deleteFiles, verifyPendingAvatar } from '#/libs/file'
 import { getPenggunaAccessCondition } from '#/libs/penggunaAccess'
 import { isUniqueViolation } from '#/libs/pgcode'
 
@@ -85,35 +84,13 @@ export const PenggunaService = {
   async updateProfile(penggunaId: number, data: PenggunaModel.ProfilePatch['Body']) {
     type ProfileWilayah = Pick<typeof userProfile.$inferSelect, 'idProvinsi' | 'idKota' | 'idKecamatan' | 'idKelurahan'>
 
-    const imageAction = data.imageAction ?? 'keep'
-
-    if (imageAction === 'update') {
-      const image = data.image?.trim()
+    const image = data.imageAction === 'update' ? data.image?.trim() : undefined
+    if (data.imageAction === 'update') {
       if (!image) {
         throw new ProfileImageRequiredError()
       }
 
-      if (!image.startsWith('avatar/') || image.includes('..')) {
-        throw new InvalidProfileImageError()
-      }
-
-      const [pendingFile] = await db
-        .select({
-          publicId: files.publicId,
-          mimeType: files.mimeType,
-          size: files.size,
-        })
-        .from(files)
-        .where(and(eq(files.publicId, image), eq(files.status, 'pending'), like(files.publicId, 'avatar/%')))
-
-      if (
-        !pendingFile ||
-        !(await verifyUploadedFile(pendingFile.publicId, {
-          maxSize: AVATAR_MAX_SIZE,
-          expectedMimeType: pendingFile.mimeType,
-          expectedSize: pendingFile.size,
-        }))
-      ) {
+      if (!(await verifyPendingAvatar(image))) {
         throw new InvalidProfileImageError()
       }
     }
@@ -134,55 +111,106 @@ export const PenggunaService = {
         })
       }
 
-      const penggunaData = {
-        name: data.name?.trim(),
-        noHp: data.noHp.trim(),
-        image: undefined as string | undefined,
+      const newImage = image ? await claimPendingAvatar(tx, image) : undefined
+      if (image && !newImage) {
+        throw new InvalidProfileImageError()
       }
 
-      let oldImageToDelete: string | null = null
+      let oldImageToDelete = newImage && targetPengguna.image !== newImage ? targetPengguna.image || null : null
 
-      if (imageAction === 'update') {
-        const [pendingImage] = await tx
-          .select({
-            publicId: files.publicId,
-          })
-          .from(files)
-          .where(
-            and(
-              eq(files.publicId, data.image!.trim()),
-              eq(files.status, 'pending'),
-              like(files.publicId, 'avatar/%'),
-              notExists(tx.select({ id: user.id }).from(user).where(eq(user.image, files.publicId))),
-            ),
-          )
-          .for('update')
-
-        if (!pendingImage) {
-          throw new InvalidProfileImageError()
-        }
-
-        await tx
-          .update(files)
-          .set({
-            status: 'success',
-          })
-          .where(eq(files.publicId, pendingImage.publicId))
-
-        penggunaData.image = pendingImage.publicId
-
-        if (targetPengguna.image && targetPengguna.image !== pendingImage.publicId) {
-          oldImageToDelete = targetPengguna.image
-        }
-      }
-
-      await tx.update(user).set(penggunaData).where(eq(user.id, penggunaId))
+      await tx
+        .update(user)
+        .set({
+          name: data.name?.trim(),
+          noHp: data.noHp.trim(),
+          image: newImage,
+        })
+        .where(eq(user.id, penggunaId))
 
       const wilayahUpdates: Partial<ProfileWilayah> = {
         idProvinsi: data.idProvinsi?.trim(),
         idKota: data.idKabupatenKota?.trim(),
         idKecamatan: data.idKecamatan?.trim(),
         idKelurahan: data.idDesaKelurahan?.trim(),
+      }
+
+      if (Object.values(wilayahUpdates).some((value) => value !== undefined)) {
+        const [currentWilayah] = await tx
+          .select({
+            idProvinsi: userProfile.idProvinsi,
+            idKota: userProfile.idKota,
+            idKecamatan: userProfile.idKecamatan,
+            idKelurahan: userProfile.idKelurahan,
+          })
+          .from(userProfile)
+          .where(eq(userProfile.idUser, penggunaId))
+
+        const nextWilayah = currentWilayah ?? {
+          idProvinsi: null,
+          idKota: null,
+          idKecamatan: null,
+          idKelurahan: null,
+        }
+        const fields = ['idProvinsi', 'idKota', 'idKecamatan', 'idKelurahan'] as const
+        let ancestorChanged = false
+
+        for (const field of fields) {
+          const value = wilayahUpdates[field]
+          if (value !== undefined) {
+            ancestorChanged ||= value !== nextWilayah[field]
+            nextWilayah[field] = value
+          } else if (ancestorChanged) {
+            wilayahUpdates[field] = null
+            nextWilayah[field] = null
+          }
+        }
+
+        let hierarchy: Partial<ProfileWilayah> | undefined
+        if (nextWilayah.idKelurahan) {
+          const [region] = await tx
+            .select({
+              idProvinsi: kota.idProvinsi,
+              idKota: kecamatan.idKota,
+              idKecamatan: kecamatan.id,
+              idKelurahan: kelurahan.id,
+            })
+            .from(kelurahan)
+            .innerJoin(kecamatan, eq(kecamatan.id, kelurahan.idKecamatan))
+            .innerJoin(kota, eq(kota.id, kecamatan.idKota))
+            .where(eq(kelurahan.id, nextWilayah.idKelurahan))
+          hierarchy = region
+        } else if (nextWilayah.idKecamatan) {
+          const [region] = await tx
+            .select({
+              idProvinsi: kota.idProvinsi,
+              idKota: kecamatan.idKota,
+              idKecamatan: kecamatan.id,
+            })
+            .from(kecamatan)
+            .innerJoin(kota, eq(kota.id, kecamatan.idKota))
+            .where(eq(kecamatan.id, nextWilayah.idKecamatan))
+          hierarchy = region
+        } else if (nextWilayah.idKota) {
+          const [region] = await tx
+            .select({ idProvinsi: kota.idProvinsi, idKota: kota.id })
+            .from(kota)
+            .where(eq(kota.id, nextWilayah.idKota))
+          hierarchy = region
+        } else if (nextWilayah.idProvinsi) {
+          const [region] = await tx
+            .select({ idProvinsi: provinsi.id })
+            .from(provinsi)
+            .where(eq(provinsi.id, nextWilayah.idProvinsi))
+          hierarchy = region
+        }
+
+        if (
+          fields.some((field) => nextWilayah[field]) &&
+          (!hierarchy ||
+            fields.some((field) => hierarchy[field] !== undefined && nextWilayah[field] !== hierarchy[field]))
+        ) {
+          throw new InvalidProfileWilayahError()
+        }
       }
 
       const trimmedNik = data.nik?.trim()
@@ -196,84 +224,6 @@ export const PenggunaService = {
       }
 
       if (Object.values(profileData).some((value) => value !== undefined)) {
-        if (Object.values(wilayahUpdates).some((value) => value !== undefined)) {
-          const [currentWilayah] = await tx
-            .select({
-              idProvinsi: userProfile.idProvinsi,
-              idKota: userProfile.idKota,
-              idKecamatan: userProfile.idKecamatan,
-              idKelurahan: userProfile.idKelurahan,
-            })
-            .from(userProfile)
-            .where(eq(userProfile.idUser, penggunaId))
-
-          const nextWilayah: ProfileWilayah = {
-            idProvinsi: currentWilayah?.idProvinsi ?? null,
-            idKota: currentWilayah?.idKota ?? null,
-            idKecamatan: currentWilayah?.idKecamatan ?? null,
-            idKelurahan: currentWilayah?.idKelurahan ?? null,
-          }
-          const fields = ['idProvinsi', 'idKota', 'idKecamatan', 'idKelurahan'] as const
-          let ancestorChanged = false
-
-          for (const field of fields) {
-            const value = wilayahUpdates[field]
-            if (value !== undefined) {
-              ancestorChanged ||= value !== nextWilayah[field]
-              nextWilayah[field] = value
-            } else if (ancestorChanged) {
-              wilayahUpdates[field] = null
-              nextWilayah[field] = null
-            }
-          }
-
-          let hierarchy: Partial<ProfileWilayah> | undefined
-
-          if (nextWilayah.idKelurahan) {
-            ;[hierarchy] = await tx
-              .select({
-                idProvinsi: kota.idProvinsi,
-                idKota: kecamatan.idKota,
-                idKecamatan: kecamatan.id,
-                idKelurahan: kelurahan.id,
-              })
-              .from(kelurahan)
-              .innerJoin(kecamatan, eq(kecamatan.id, kelurahan.idKecamatan))
-              .innerJoin(kota, eq(kota.id, kecamatan.idKota))
-              .where(eq(kelurahan.id, nextWilayah.idKelurahan))
-          } else if (nextWilayah.idKecamatan) {
-            ;[hierarchy] = await tx
-              .select({
-                idProvinsi: kota.idProvinsi,
-                idKota: kecamatan.idKota,
-                idKecamatan: kecamatan.id,
-              })
-              .from(kecamatan)
-              .innerJoin(kota, eq(kota.id, kecamatan.idKota))
-              .where(eq(kecamatan.id, nextWilayah.idKecamatan))
-          } else if (nextWilayah.idKota) {
-            ;[hierarchy] = await tx
-              .select({ idProvinsi: kota.idProvinsi, idKota: kota.id })
-              .from(kota)
-              .where(eq(kota.id, nextWilayah.idKota))
-          } else if (nextWilayah.idProvinsi) {
-            ;[hierarchy] = await tx
-              .select({ idProvinsi: provinsi.id })
-              .from(provinsi)
-              .where(eq(provinsi.id, nextWilayah.idProvinsi))
-          }
-
-          if (
-            fields.some((field) => nextWilayah[field]) &&
-            (!hierarchy ||
-              fields.some((field) => hierarchy[field] !== undefined && nextWilayah[field] !== hierarchy[field]))
-          ) {
-            throw new InvalidProfileWilayahError()
-          }
-
-          Object.assign(profileData, wilayahUpdates)
-        }
-
         try {
           await tx
             .insert(userProfile)
