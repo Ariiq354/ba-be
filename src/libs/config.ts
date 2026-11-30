@@ -1,7 +1,7 @@
 import process from 'node:process'
 
 export const FRONTEND_ORIGINS = [
-  ...(process.env.NODE_ENV === 'production' ? [] : ['http://localhost:3000']),
+  'http://localhost:3000',
   'https://ubberkahamanah.my.id',
   'https://ba-fe-production.up.railway.app',
   'bamobile://',
