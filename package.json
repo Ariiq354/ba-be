@@ -11,17 +11,17 @@
     "db:studio": "drizzle-kit studio"
   },
   "dependencies": {
-    "@better-auth/expo": "^1.7.28",
+    "@better-auth/expo": "^1.7.29",
     "@elysia/cors": "^2.0.0-rc.1",
     "@elysia/cron": "^2.0.0-rc.0",
     "@elysia/openapi": "^2.0.0-rc.1",
     "aws4fetch": "^1.0.20",
-    "better-auth": "^1.7.28",
+    "better-auth": "^1.7.29",
     "drizzle-orm": "^1.0.0-rc.5-ab785fc",
     "elysia": "^2.0.0-rc.6",
     "exact-mirror": "^1.2.8",
     "file-type": "^22.3.0",
-    "postgres": "^4.1.1"
+    "postgres": "^4.2.0"
   },
   "devDependencies": {
     "@types/bun": "^1.4.5",
